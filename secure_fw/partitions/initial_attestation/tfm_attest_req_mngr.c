@@ -21,6 +21,7 @@
 #ifdef ATTEST_POX
 #include "tfm_pox_wire.h"
 #include "attest_session.h"
+#include "tfm_pox_dma.h"
 #endif
 
 #define ECC_P256_PUBLIC_KEY_SIZE PSA_KEY_EXPORT_ECC_PUBLIC_KEY_MAX_SIZE(256)
@@ -241,7 +242,17 @@ psa_status_t tfm_attestation_service_sfn(const psa_msg_t *msg)
         return psa_attest_get_token_size(msg);
 #ifdef ATTEST_POX
     case TFM_ATTEST_GET_POX:
-        return psa_attest_proof_of_execution(msg);
+    {
+        /* Same DMA block as the PoX partition (tfm_pox_dma.h). */
+        psa_status_t status = pox_dma_block();
+
+        if (status != PSA_SUCCESS) {
+            return status;
+        }
+        status = psa_attest_proof_of_execution(msg);
+        pox_dma_unblock();
+        return status;
+    }
 #endif
     default:
         return PSA_ERROR_NOT_SUPPORTED;

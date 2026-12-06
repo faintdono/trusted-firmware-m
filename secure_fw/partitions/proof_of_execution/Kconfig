@@ -45,7 +45,7 @@ config POX_REQUEST_AUTH
     select TFM_PARTITION_INTERNAL_TRUSTED_STORAGE
     help
       The verifier signs each request transcript
-      (ver | session_id | nonce | faddr | boot epoch | seq) with its
+      (ver | session_id | nonce | faddr | input | boot epoch | seq) with its
       ECDSA P-256 private key, and the partition verifies it with the
       embedded verifier public key before any PoX processing.
 

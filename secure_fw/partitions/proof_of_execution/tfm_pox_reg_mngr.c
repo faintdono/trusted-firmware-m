@@ -24,6 +24,7 @@
 #include "pox_session.h"
 #include "tfm_pox_wire.h"
 #include "pox_log.h"
+#include "tfm_pox_dma.h"
 
 /* Shared output buffer for the signed PoX token */
 static uint8_t token_buff[POX_MAX_TOKEN_SIZE];
@@ -144,7 +145,17 @@ static psa_status_t pox_ipc_handler(psa_signal_t signal)
         break;
 
     case PSA_IPC_CALL:
-        status = psa_proof_of_execution(&msg);
+        /* DMA stays blocked from before the request is read until the
+         * token is built: F's input and output live in NSPE memory, and
+         * a DMA engine the NSPE armed earlier could rewrite them while
+         * F runs (tfm_pox_dma.h). Without the block, no PoX. */
+        status = pox_dma_block();
+        if (status == PSA_SUCCESS) {
+            status = psa_proof_of_execution(&msg);
+            pox_dma_unblock();
+        } else {
+            POX_LOG_INF("[PoX] ERROR: cannot block DMA: rejecting\n");
+        }
         psa_reply(msg.handle, status);
         break;
 

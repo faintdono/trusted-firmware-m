@@ -50,8 +50,8 @@
 
 /*
  * Request transcript. Must stay identical to pox_session.h:
- *   ver | sid_len | sid | nonce_len | nonce | faddr_le32 | epoch_le32 |
- *   seq_le32
+ *   ver | sid_len | sid | nonce_len | nonce | faddr_le32 |
+ *   in_len | input | epoch_le32 | seq_le32
  */
 #define POX_TRANSCRIPT_VERSION (3u)
 

@@ -730,3 +730,115 @@ void ppc_clear_irq(void)
     /* Clear APB PPC EXP2 IRQ */
     spctrl->secppcintclr = CMSDK_APB_PPCEXP2_INT_POS_MASK;
 }
+
+/*------------------- PoX DMA blocking --------------------------------------*/
+
+#include <stdbool.h>
+#include "tfm_pox_dma.h"
+
+/*
+ * AN521 has four PL081 DMA controllers on AHB expansion 1, which
+ * ppc_init_cfg() grants to the Non-secure world. For the length of a PoX
+ * request:
+ *
+ *  1. the PPC takes them back, so the NSPE (F included) can neither
+ *     re-enable nor reprogram them;
+ *  2. every enabled channel and each controller is disabled, and the
+ *     service waits until no channel is enabled.
+ *
+ * pox_plat_dma_unblock() restores what was saved, in reverse order.
+ */
+
+#define POX_PL081_COUNT          4U
+#define POX_PL081_CHANNELS       2U
+#define POX_PL081_S_BASE(n)      (0x50110000UL + (0x1000UL * (n)))
+#define POX_PL081_ENBLDCHNS      0x01CU
+#define POX_PL081_CONFIG         0x030U
+#define POX_PL081_CH_CONFIG(c)   (0x110U + (0x20U * (c)))
+#define POX_PL081_ENABLE         0x1U
+#define POX_DMA_PPC_MASK         ((1U << CMSDK_DMA0_PPC_POS) | \
+                                  (1U << CMSDK_DMA1_PPC_POS) | \
+                                  (1U << CMSDK_DMA2_PPC_POS) | \
+                                  (1U << CMSDK_DMA3_PPC_POS))
+#define POX_DMA_IDLE_SPIN        100000U
+
+#define POX_PL081_REG(n, off) \
+    (*(volatile uint32_t *)(POX_PL081_S_BASE(n) + (off)))
+
+static struct {
+    bool     active;
+    uint32_t ppc;
+    uint32_t config[POX_PL081_COUNT];
+    uint32_t ch_config[POX_PL081_COUNT][POX_PL081_CHANNELS];
+} pox_dma;
+
+int32_t pox_plat_dma_unblock(void)
+{
+    struct spctrl_def *spctrl = CMSDK_SPCTRL;
+
+    if (!pox_dma.active) {
+        return -1;
+    }
+
+    for (uint32_t n = 0U; n < POX_PL081_COUNT; n++) {
+        POX_PL081_REG(n, POX_PL081_CONFIG) = pox_dma.config[n];
+        for (uint32_t c = 0U; c < POX_PL081_CHANNELS; c++) {
+            POX_PL081_REG(n, POX_PL081_CH_CONFIG(c)) = pox_dma.ch_config[n][c];
+        }
+    }
+
+    __DSB();
+    spctrl->ahbnsppcexp1 = (spctrl->ahbnsppcexp1 & ~POX_DMA_PPC_MASK) |
+                           (pox_dma.ppc & POX_DMA_PPC_MASK);
+    __DSB();
+    __ISB();
+
+    pox_dma.active = false;
+    return 0;
+}
+
+int32_t pox_plat_dma_block(void)
+{
+    struct spctrl_def *spctrl = CMSDK_SPCTRL;
+    bool idle = false;
+
+    if (pox_dma.active) {
+        return -1;
+    }
+
+    /* 1. Secure-only controllers. */
+    pox_dma.ppc = spctrl->ahbnsppcexp1;
+    spctrl->ahbnsppcexp1 = pox_dma.ppc & ~POX_DMA_PPC_MASK;
+    __DSB();
+    __ISB();
+
+    /* 2. Stop every channel and controller. */
+    for (uint32_t n = 0U; n < POX_PL081_COUNT; n++) {
+        pox_dma.config[n] = POX_PL081_REG(n, POX_PL081_CONFIG);
+        for (uint32_t c = 0U; c < POX_PL081_CHANNELS; c++) {
+            uint32_t cfg = POX_PL081_REG(n, POX_PL081_CH_CONFIG(c));
+
+            pox_dma.ch_config[n][c] = cfg;
+            POX_PL081_REG(n, POX_PL081_CH_CONFIG(c)) = cfg & ~POX_PL081_ENABLE;
+        }
+        POX_PL081_REG(n, POX_PL081_CONFIG) =
+            pox_dma.config[n] & ~POX_PL081_ENABLE;
+    }
+    __DSB();
+
+    pox_dma.active = true;
+
+    for (uint32_t i = 0U; i < POX_DMA_IDLE_SPIN && !idle; i++) {
+        idle = true;
+        for (uint32_t n = 0U; n < POX_PL081_COUNT; n++) {
+            if (POX_PL081_REG(n, POX_PL081_ENBLDCHNS) != 0U) {
+                idle = false;
+            }
+        }
+    }
+    if (!idle) {
+        (void)pox_plat_dma_unblock();
+        return -1;
+    }
+    return 0;
+}

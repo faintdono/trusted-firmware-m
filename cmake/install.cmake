@@ -123,6 +123,7 @@ endif()
 
 if(TFM_PARTITION_PLATFORM)
     install(FILES       ${INTERFACE_INC_DIR}/tfm_platform_api.h
+                        ${INTERFACE_INC_DIR}/tfm_pox_dma.h
             DESTINATION ${INSTALL_INTERFACE_INC_DIR})
 endif()
 

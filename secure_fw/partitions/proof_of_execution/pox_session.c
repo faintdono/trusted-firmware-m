@@ -12,7 +12,8 @@
  *
  * Signature-only model: the verifier signs the request transcript
  *   ver(1)=0x03 | sid_len(1) | session_id | nonce_len(1) |
- *   challenge | faddr_le32(4) | epoch_le32(4) | seq_le32(4)
+ *   challenge | faddr_le32(4) | in_len(1) | input (<= 64) |
+ *   epoch_le32(4) | seq_le32(4)
  * with its ECDSA P-256 private key (64-byte RAW r||s, PSA format).
  * The partition holds only the verifier PUBLIC key: no session secret,
  * no PSK; ITS holds only the boot epoch counter.
@@ -25,6 +26,7 @@
 #include "pox_session.h"
 #include "pox_log.h"
 #include "cmsis_compiler.h"
+#include "pox_execute.h"
 #include <string.h>
 
 #if POX_REQUEST_AUTH
@@ -248,7 +250,9 @@ psa_status_t pox_session_init(void)
 psa_status_t pox_session_authenticate(const sec_pox_view_t *view)
 {
     uint8_t      transcript[1 + 1 + POX_SESSION_ID_MAX +
-                            1 + POX_CHALLENGE_LEN_MAX + 4 + 4 + 4];
+                            1 + POX_CHALLENGE_LEN_MAX + 4 +
+                            1 + POX_INPUT_CLAIM_MAX + 4 + 4];
+    struct ns_exec_input req_input;
     size_t       off = 0;
     uint32_t     faddr;
     psa_status_t status;
@@ -292,6 +296,20 @@ psa_status_t pox_session_authenticate(const sec_pox_view_t *view)
     transcript[off++] = (uint8_t)(faddr >> 8);
     transcript[off++] = (uint8_t)(faddr >> 16);
     transcript[off++] = (uint8_t)(faddr >> 24);
+
+    /* The input F will run on: in_len(1) | input. Read through the same
+     * range check and 64-byte cap as the input claim, so a request can
+     * neither point the check at SPE memory nor overflow the transcript.
+     * No NSPE code runs before F, so F starts from these same bytes. */
+    if (pox_ns_capture_input((const uint8_t *)view->input, view->input_len,
+              &req_input) != PSA_SUCCESS) {
+        return PSA_ERROR_NOT_PERMITTED;
+    }
+    transcript[off++] = (uint8_t)req_input.len;
+    if (req_input.len > 0u) {
+        memcpy(&transcript[off], req_input.value, req_input.len);
+        off += req_input.len;
+    }
 
     /* Bind to the current boot: a signature issued in a previous epoch
      * fails here, so a captured request cannot be replayed across the

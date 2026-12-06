@@ -373,3 +373,124 @@ int32_t ppc_init_cfg(void)
 
     return ARM_DRIVER_OK;
 }
+
+/*------------------- PoX DMA blocking --------------------------------------*/
+
+#include <stdbool.h>
+#include "tfm_pox_dma.h"
+
+/*
+ * DMA0 and DMA1 are the general-purpose DMA engines the NSPE can program
+ * (both have Non-secure rules above). For the length of a PoX request:
+ *
+ *  1. their registers become Secure-only in the AHB secure controller, so
+ *     the NSPE (F included) can neither re-enable nor reprogram them;
+ *  2. their clocks are turned on if needed, because a gated controller
+ *     keeps its configuration and would resume if the NSPE re-enabled its
+ *     clock through SYSCON, which stays Non-secure;
+ *  3. every channel and the controller itself are disabled, and the
+ *     service waits until no channel is busy.
+ *
+ * pox_plat_dma_unblock() restores what was saved, in reverse order.
+ * Other bus masters (USB, SDIO, the second core) are not covered here.
+ */
+
+#define POX_DMA_RULE_SECURE_PRIV  0x3U
+#define POX_DMA_IDLE_SPIN         100000U
+
+static struct {
+    bool     active;
+    uint32_t port8_rule;
+    uint32_t port10_rule;
+    uint32_t dma0_clk;
+    uint32_t dma1_clk;
+    uint32_t dma0_ctrl;
+    uint32_t dma1_ctrl;
+    uint32_t dma0_chan;
+    uint32_t dma1_chan;
+} pox_dma;
+
+static bool pox_dma_wait_idle(void)
+{
+    for (uint32_t i = 0U; i < POX_DMA_IDLE_SPIN; i++) {
+        if ((DMA0->COMMON[0].BUSY == 0U) && (DMA1->COMMON[0].BUSY == 0U)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+int32_t pox_plat_dma_unblock(void)
+{
+    if (!pox_dma.active) {
+        return -1;
+    }
+
+    DMA0->COMMON[0].ENABLESET = pox_dma.dma0_chan;
+    DMA1->COMMON[0].ENABLESET = pox_dma.dma1_chan;
+    DMA0->CTRL = pox_dma.dma0_ctrl;
+    DMA1->CTRL = pox_dma.dma1_ctrl;
+
+    if (pox_dma.dma0_clk == 0U) {
+        SYSCON->AHBCLKCTRLCLR[0] = SYSCON_AHBCLKCTRL0_DMA0_MASK;
+    }
+    if (pox_dma.dma1_clk == 0U) {
+        SYSCON->AHBCLKCTRLCLR[2] = SYSCON_AHBCLKCTRL2_DMA1_MASK;
+    }
+
+    __DSB();
+    AHB_SECURE_CTRL->SEC_CTRL_AHB_PORT8_SLAVE0_RULE = pox_dma.port8_rule;
+    AHB_SECURE_CTRL->SEC_CTRL_AHB_PORT10[0].SLAVE0_RULE = pox_dma.port10_rule;
+    __DSB();
+    __ISB();
+
+    pox_dma.active = false;
+    return 0;
+}
+
+int32_t pox_plat_dma_block(void)
+{
+    if (pox_dma.active) {
+        return -1;
+    }
+
+    /* 1. Secure-only registers. */
+    pox_dma.port8_rule  = AHB_SECURE_CTRL->SEC_CTRL_AHB_PORT8_SLAVE0_RULE;
+    pox_dma.port10_rule = AHB_SECURE_CTRL->SEC_CTRL_AHB_PORT10[0].SLAVE0_RULE;
+    AHB_SECURE_CTRL->SEC_CTRL_AHB_PORT8_SLAVE0_RULE =
+        (pox_dma.port8_rule &
+         ~AHB_SECURE_CTRL_SEC_CTRL_AHB_PORT8_SLAVE0_RULE_DMA0_RULE_MASK) |
+        AHB_SECURE_CTRL_SEC_CTRL_AHB_PORT8_SLAVE0_RULE_DMA0_RULE(POX_DMA_RULE_SECURE_PRIV);
+    AHB_SECURE_CTRL->SEC_CTRL_AHB_PORT10[0].SLAVE0_RULE =
+        (pox_dma.port10_rule &
+         ~AHB_SECURE_CTRL_SEC_CTRL_AHB_PORT10_SLAVE0_RULE_DMA1_RULE_MASK) |
+        AHB_SECURE_CTRL_SEC_CTRL_AHB_PORT10_SLAVE0_RULE_DMA1_RULE(POX_DMA_RULE_SECURE_PRIV);
+    __DSB();
+    __ISB();
+
+    /* 2. Clocks on, remembering which were off. */
+    pox_dma.dma0_clk = SYSCON->AHBCLKCTRLX[0] & SYSCON_AHBCLKCTRL0_DMA0_MASK;
+    pox_dma.dma1_clk = SYSCON->AHBCLKCTRLX[2] & SYSCON_AHBCLKCTRL2_DMA1_MASK;
+    SYSCON->AHBCLKCTRLSET[0] = SYSCON_AHBCLKCTRL0_DMA0_MASK;
+    SYSCON->AHBCLKCTRLSET[2] = SYSCON_AHBCLKCTRL2_DMA1_MASK;
+    __DSB();
+
+    /* 3. Stop every channel and both controllers. */
+    pox_dma.dma0_chan = DMA0->COMMON[0].ENABLESET;
+    pox_dma.dma1_chan = DMA1->COMMON[0].ENABLESET;
+    pox_dma.dma0_ctrl = DMA0->CTRL;
+    pox_dma.dma1_ctrl = DMA1->CTRL;
+    DMA0->COMMON[0].ENABLECLR = pox_dma.dma0_chan;
+    DMA1->COMMON[0].ENABLECLR = pox_dma.dma1_chan;
+    DMA0->CTRL = 0U;
+    DMA1->CTRL = 0U;
+    __DSB();
+
+    pox_dma.active = true;
+
+    if (!pox_dma_wait_idle()) {
+        (void)pox_plat_dma_unblock();
+        return -1;
+    }
+    return 0;
+}

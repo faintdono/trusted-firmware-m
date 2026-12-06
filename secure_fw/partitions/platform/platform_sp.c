@@ -20,6 +20,32 @@
 #include "psa/service.h"
 #include "region_defs.h"
 #include "psa_manifest/tfm_platform.h"
+#include <stdbool.h>
+#include "tfm_pox_dma.h"
+
+/* PoX DMA blocking: only the two PoX paths may block or restore DMA.
+ * Any other caller, the NSPE in particular, could otherwise unblock DMA
+ * in the middle of a request or stall the NSPE's DMA at will. */
+static bool pox_dma_request_allowed(tfm_platform_ioctl_req_t request,
+                                    int32_t client_id)
+{
+    if (request != TFM_PLATFORM_IOCTL_POX_DMA_BLOCK &&
+        request != TFM_PLATFORM_IOCTL_POX_DMA_UNBLOCK) {
+        return true;
+    }
+#ifdef TFM_SP_POX
+    if (client_id == TFM_SP_POX) {
+        return true;
+    }
+#endif
+#ifdef TFM_SP_INITIAL_ATTESTATION
+    if (client_id == TFM_SP_INITIAL_ATTESTATION) {
+        return true;
+    }
+#endif
+    (void)client_id;
+    return false;
+}
 
 #if !PLATFORM_NV_COUNTER_MODULE_DISABLED
 #define NV_COUNTER_ID_SIZE  sizeof(enum tfm_nv_counter_t)
@@ -180,6 +206,10 @@ static psa_status_t platform_sp_ioctl_psa_api(const psa_msg_t *msg)
     num = psa_read(msg->handle, 0, &request, sizeof(request));
     if (num != sizeof(request)) {
         return (enum tfm_platform_err_t) PSA_ERROR_PROGRAMMER_ERROR;
+    }
+
+    if (!pox_dma_request_allowed(request, msg->client_id)) {
+        return TFM_PLATFORM_ERR_NOT_SUPPORTED;
     }
 
     if (in_len > 1) {

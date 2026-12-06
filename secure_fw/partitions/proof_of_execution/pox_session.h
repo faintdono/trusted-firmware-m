@@ -29,12 +29,12 @@
 
 /*
  * Request transcript:
- *   ver | sid_len | sid | nonce_len | nonce | faddr_le32 | epoch_le32 |
- *   seq_le32
+ *   ver | sid_len | sid | nonce_len | nonce | faddr_le32 |
+ *   in_len | input | epoch_le32 | seq_le32
  * The boot epoch binds the authorization to the current boot (a
  * signature from epoch N fails after reboot); the monotonic seq
- * stops replay within a boot. Version 3 keeps the wire format of the
- * former sequence-number variant, so its credentials stay valid.
+ * stops replay within a boot. The input F runs on is bound too, so a
+ * relay cannot swap it.
  */
 #define POX_TRANSCRIPT_VERSION (3u)
 

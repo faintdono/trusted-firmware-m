@@ -5,76 +5,42 @@
  *
  */
 
-/*
- * pox_session.h
- *
- * Session authentication for the PoX secure partition: the verifier
- * signs the request transcript with its ECDSA P-256 private key, the
- * SP verifies with the verifier's public key and holds NO session
- * secret. Invalid signature or replayed request -> reject.
- */
+/* Request authentication for the PoX partition (POX_REQUEST_AUTH). */
 
 #ifndef POX_SESSION_H
 #define POX_SESSION_H
 
 #include "psa/crypto.h"
-#include "tfm_pox_wire.h"
+#include "tfm_pox_request.h"
 #include <stdint.h>
 #include <stddef.h>
 
-/* Kconfig-driven; default off if the build system does not define it. */
 #ifndef POX_REQUEST_AUTH
 #  define POX_REQUEST_AUTH 0
 #endif
 
-/*
- * Request transcript:
- *   ver | sid_len | sid | nonce_len | nonce | faddr_le32 |
- *   in_len | input | epoch_le32 | seq_le32
- * The boot epoch binds the authorization to the current boot (a
- * signature from epoch N fails after reboot); the monotonic seq
- * stops replay within a boot. The input F runs on is bound too, so a
- * relay cannot swap it.
- */
-#define POX_TRANSCRIPT_VERSION (3u)
-
-/*
- * Validated session context, passed down to the encoder. No nonce
- * field on purpose: the verifier nonce IS the IAT challenge, reaching
- * the token via IAT_NONCE (bound into the signed IAT) and cross-checked
- * against the wire challenge in pox_create_token().
- */
+/* No nonce field: the nonce is the IAT challenge. */
 typedef struct {
     const uint8_t *session_id;
     size_t         session_id_len;
     int32_t        caller_id;          /* msg->client_id, SPM-supplied */
-    /* Verifier transcript signature; emitted as a claim whenever
-     * session auth is enabled (i.e. only after it verified). */
-    const uint8_t *sess_sig;
-    size_t         sess_sig_len;
 #if POX_REQUEST_AUTH
     uint32_t       boot_epoch;
     uint32_t       seq;            /* verifier-assigned monotonic seq */
 #endif
 } pox_session_ctx_t;
 
-/**
- * @brief One-shot init from pox_init(): imports the verifier PUBLIC
- *        key as a VOLATILE PSA key and bumps the boot epoch counter
- *        (the partition's only ITS write).
- */
+/* Import the verifier key and advance the boot epoch in ITS. */
 psa_status_t pox_session_init(void);
 
-/**
- * @brief Verify the transcript (ECDSA-P256-SHA256), then anti-replay
- *        (seq high-water mark). Either failure ->
- *        PSA_ERROR_NOT_PERMITTED, no state change; replay state moves
- *        only after the signature verified.
- */
-psa_status_t pox_session_authenticate(const sec_pox_view_t *view);
+/* Verify (with POX_REQUEST_AUTH) and decode the request, check epoch,
+ * input and seq. seq state moves only after every check passes. */
+psa_status_t pox_session_authenticate(const uint8_t *request,
+                                      size_t request_len,
+                                      const pox_ns_buffers_t *bufs,
+                                      pox_request_t *req);
 
 #if POX_REQUEST_AUTH
-/** @brief Current boot epoch (valid after pox_session_init()). */
 uint32_t pox_session_get_epoch(void);
 #endif
 

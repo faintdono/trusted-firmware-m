@@ -195,52 +195,29 @@ psa_initial_attest_get_token_size(size_t  challenge_size,
                                   size_t *token_size);
 
 /**
- * \brief Get proof of execution token
+  * \brief Get a proof of execution token.
  *
- * \param[in]     faddr           Function address (uintptr_t) for which the
- *                                proof of execution is being generated.
- * \param[in]     input_bytes     Pointer to input bytes provided to the
- *                                function being attested (may be NULL).
+  * \param[in]     request         The Verifier's request, relayed unchanged
+  *                                (format: tfm_pox_request.h).
+ * \param[in]     request_len     Length of request in bytes.
+  * \param[in]     input_bytes     Input F runs on (may be NULL).
  * \param[in]     input_len       Length of input_bytes in bytes, at most
  *                                POX_INPUT_CLAIM_MAX (64).
- * \param[in]     ns_output       Pointer to non-secure output produced by the
- *                                function being attested (may be NULL).
+  * \param[in]     ns_output       Buffer for F's output (may be NULL).
  * \param[in]     ns_output_sz    Size of ns_output in bytes.
- * \param[in]     auth_challenge  Pointer to buffer where challenge input is
- *                                stored. Must be one of the supported sizes:
- *                                PSA_INITIAL_ATTEST_CHALLENGE_SIZE_32,
- *                                PSA_INITIAL_ATTEST_CHALLENGE_SIZE_48 or
- *                                PSA_INITIAL_ATTEST_CHALLENGE_SIZE_64.
- * \param[in]     challenge_size  Size of challenge object in bytes.
- * \param[in]     session_id      Verifier-assigned opaque session id
- *                                (8..32 bytes). NULL only when the secure
- *                                side is built without POX_REQUEST_AUTH.
- * \param[in]     session_id_len  Length of session_id in bytes.
- * \param[in]     sess_sig        Verifier ECDSA P-256 signature over the
- *                                request transcript, 64 bytes raw r||s
- *                                (PSA format, NOT ASN.1/DER); or NULL.
- * \param[in]     sess_sig_len    Length of sess_sig (must be 64 if present).
- * \param[out]    token_buf       Pointer to the buffer where attestation token
- *                                will be stored.
- * \param[in]     token_buf_size  Size of allocated buffer for token, in bytes.
- * \param[out]    token_size      Size of the token that has been returned, in
- *                                bytes.
+  * \param[out]    token_buf       Token buffer.
+  * \param[in]     token_buf_size  Size of token_buf in bytes.
+  * \param[out]    token_size      Size of the token returned, in bytes.
  *
  * \return Returns error code as specified in \ref psa_status_t
  */
 psa_status_t
-psa_proof_of_execution_get_token(uintptr_t faddr,
+psa_proof_of_execution_get_token(const uint8_t *request,
+                                 size_t         request_len,
                                  const uint8_t *input_bytes,
-                                 size_t input_len,
+                                 size_t         input_len,
                                  const uint8_t *ns_output,
-                                 size_t ns_output_sz,
-                                 const uint8_t *auth_challenge,
-                                 size_t         challenge_size,
-                                 const uint8_t *session_id,
-                                 size_t         session_id_len,
-                                 const uint8_t *sess_sig,
-                                 size_t         sess_sig_len,
-                                 uint32_t       seq,
+                                 size_t         ns_output_sz,
                                  uint8_t       *token_buf,
                                  size_t         token_buf_size,
                                  size_t        *token_size);

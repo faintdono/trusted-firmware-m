@@ -32,7 +32,7 @@ config ATTEST_POX
     default n
     help
       Compile the PoX path (TFM_ATTEST_GET_POX) into this partition:
-      wire deserializer, NS function execution and the PoX token
+      request decoder, NS function execution and the PoX token
       creation. The standalone PoX partition is independent
       (TFM_PARTITION_PROOF_OF_EXECUTION).
 
@@ -41,9 +41,9 @@ config POX_REQUEST_AUTH_ATT
     default n
     depends on ATTEST_POX
     help
-      Enforce verifier-signed session credentials (session_id +
-      ECDSA P-256 transcript signature) for TFM_ATTEST_GET_POX
-      requests, mirroring POX_REQUEST_AUTH in the standalone PoX
+      Enforce verifier-authenticated requests (a COSE_Sign1, or a
+      COSE_Mac0 in a symmetric build, over the request map of
+      tfm_pox_request.h) for TFM_ATTEST_GET_POX requests, mirroring POX_REQUEST_AUTH in the standalone PoX
       partition but independently switchable. The attestation
       partition keeps its own verifier key handle and sequence
       high-water mark.

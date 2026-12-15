@@ -5,17 +5,7 @@
  *
  */
 
-/*
- * pox_iat_decoder.c
- *
- * Extracts the IAT claims the PoX token re-emits.
- *
- * One pass over the claims map. The previous version looked up each
- * claim with QCBORDecode_Get*InMapN(), and QCBOR answers every such
- * lookup by decoding the whole map again (including the nested
- * SW_COMPONENTS array), so the cost grew with the square of the claim
- * count: ~470k instructions per token on a Cortex-M33.
- */
+/* Extract the IAT claims the PoX token re-emits, in one pass. */
 
 #include "pox_iat_decoder.h"
 #include "tfm_attest_iat_defs.h"
@@ -24,7 +14,6 @@
 
 #include <string.h>
 
-/* Copy a byte string, truncating to the destination. */
 static uint32_t copy_bytes(uint8_t *dst, size_t dst_sz, const QCBORItem *it)
 {
     size_t l = it->val.string.len < dst_sz ? it->val.string.len : dst_sz;
@@ -33,7 +22,6 @@ static uint32_t copy_bytes(uint8_t *dst, size_t dst_sz, const QCBORItem *it)
     return (uint32_t)l;
 }
 
-/* Copy a text string as a NUL-terminated C string, truncating. */
 static void copy_text(char *dst, size_t dst_sz, const QCBORItem *it)
 {
     size_t l = it->val.string.len < dst_sz - 1 ? it->val.string.len
@@ -157,8 +145,11 @@ static QCBORError parse_sw_components(QCBORDecodeContext *dc,
         if (err != QCBOR_SUCCESS) {
             return err;
         }
-        if (it.uDataType == QCBOR_TYPE_MAP &&
-            claims->sw_count < MAX_SW_COMPONENTS) {
+        if (it.uDataType == QCBOR_TYPE_MAP) {
+            /* Refuse rather than drop a measured component. */
+            if (claims->sw_count >= MAX_SW_COMPONENTS) {
+                return QCBOR_ERR_ARRAY_DECODE_TOO_LONG;
+            }
             err = parse_sw_component(dc, &it, &claims->sw[claims->sw_count]);
             if (err != QCBOR_SUCCESS) {
                 return err;
@@ -187,10 +178,12 @@ psa_status_t decode_iat_to_claims(const uint8_t *iat_token_buf,
         return PSA_ERROR_INVALID_ARGUMENT;
     }
 
-    memset(claims, 0, sizeof(*claims));
+    /* Only the first sw_count entries of sw[] are read. */
+    memset(claims, 0, offsetof(IATClaims, sw));
+    memset(&claims->sw_count, 0,
+           sizeof(*claims) - offsetof(IATClaims, sw_count));
 
-    /* COSE_Sign1 / COSE_Mac0: array[ protected-bstr, unprotected-map,
-     * payload-bstr, sig/tag-bstr ]. Take the payload at [2]. */
+    /* COSE array: take the payload at [2]. */
     QCBORDecode_Init(&dc, (UsefulBufC){ iat_token_buf, iat_token_sz },
                      QCBOR_DECODE_MODE_NORMAL);
     if (QCBORDecode_GetNext(&dc, &it) != QCBOR_SUCCESS ||
@@ -210,7 +203,6 @@ psa_status_t decode_iat_to_claims(const uint8_t *iat_token_buf,
     }
     payload = it.val.string;
 
-    /* Claims map: one pass, dispatch on the label. */
     QCBORDecode_Init(&dc, payload, QCBOR_DECODE_MODE_NORMAL);
     if (QCBORDecode_GetNext(&dc, &it) != QCBOR_SUCCESS ||
         it.uDataType != QCBOR_TYPE_MAP) {
@@ -323,7 +315,6 @@ psa_status_t decode_iat_to_claims(const uint8_t *iat_token_buf,
         }
     }
 
-    /* As before: the no-SW claim counts only without a SW array. */
     if (claims->has_sw) {
         claims->has_no_sw_components = false;
         claims->no_sw_components_val = 0;

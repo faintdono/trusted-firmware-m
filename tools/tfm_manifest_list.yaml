@@ -102,6 +102,7 @@
       "manifest": "../secure_fw/partitions/initial_attestation/tfm_initial_attestation.yaml",
       "output_path": "secure_fw/partitions/initial_attestation",
       "conditional": "TFM_PARTITION_INITIAL_ATTESTATION",
+      "non_ffm_attributes": ['weak_dependencies'],
       "version_major": 0,
       "version_minor": 1,
       "pid": 261,

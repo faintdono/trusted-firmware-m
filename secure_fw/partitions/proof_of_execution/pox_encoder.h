@@ -14,18 +14,7 @@
 #include "psa/error.h"
 #include <stddef.h>
 
-/**
- * @brief Encode the PoX CBOR payload: IAT claims plus the PoX
- *        extension (faddr, input_value, exec_output) and
- *        session-auth claims.
- *
- * @param[in] sess             Validated session context; NULL emits
- *                             no session claims
- * @param[in] exec_output      Attested bytes, from a ns_exec_snapshot
- * @param[in] exec_output_len  1..POX_EXEC_OUTPUT_MAX
- * @return PSA_SUCCESS, PSA_ERROR_INVALID_ARGUMENT or
- *         PSA_ERROR_BUFFER_TOO_SMALL
- */
+/* Encode the PoX claims map. sess == NULL emits no session claims. */
 psa_status_t encode_pox_claims(const IATClaims *iat,
                                uintptr_t        faddr,
                                const struct ns_exec_input *exec_in,

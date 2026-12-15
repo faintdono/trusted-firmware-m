@@ -12,7 +12,7 @@
   "priority": "NORMAL",
   "model": "SFN",
   "entry_init": "attest_partition_init",
-  "stack_size": "0x1000",
+  "stack_size": "ATTEST_STACK_SIZE",
   "services": [
     {
       "name": "TFM_ATTESTATION_SERVICE",
@@ -26,7 +26,9 @@
     }
   ],
   "dependencies": [
-    "TFM_CRYPTO",
+    "TFM_CRYPTO"
+  ],
+  "weak_dependencies": [
     "TFM_INTERNAL_TRUSTED_STORAGE_SERVICE",
     "TFM_PLATFORM_SERVICE"
   ]

@@ -19,9 +19,15 @@
 #include "psa_manifest/tfm_initial_attestation.h"
 #include "tfm_attest_defs.h"
 #ifdef ATTEST_POX
-#include "tfm_pox_wire.h"
+#include "tfm_pox_request.h"
 #include "attest_session.h"
 #include "tfm_pox_dma.h"
+#include "config_tfm.h"
+
+/* The PoX path peaks around 2.8 KB of stack. */
+#if ATTEST_STACK_SIZE < 0x1000
+#error "ATTEST_POX needs ATTEST_STACK_SIZE >= 0x1000"
+#endif
 #endif
 
 #define ECC_P256_PUBLIC_KEY_SIZE PSA_KEY_EXPORT_ECC_PUBLIC_KEY_MAX_SIZE(256)
@@ -135,14 +141,16 @@ static psa_status_t psa_attest_get_token_size(const psa_msg_t *msg)
 #ifdef ATTEST_POX
 static psa_status_t psa_attest_proof_of_execution(const psa_msg_t *msg)
 {
-    psa_status_t status = PSA_SUCCESS;
-    uint32_t bytes_read = 0;
-    size_t token_buff_size;
-    size_t token_size;
-    size_t inbuf_size;
-    uint8_t inbuf[256];
+    psa_status_t     status;
+    size_t           token_buff_size;
+    size_t           token_size;
+    size_t           req_size;
+    /* static: calls are serialized (SFN). */
+    static uint8_t   reqbuf[POX_REQUEST_MAX];
+    pox_ns_buffers_t bufs;
+    pox_request_t    req;
 
-    inbuf_size = msg->in_size[0];
+    req_size = msg->in_size[0];
     token_buff_size = (msg->out_size[0] < sizeof(token_buff))
                            ? msg->out_size[0]
                            : sizeof(token_buff);
@@ -150,76 +158,46 @@ static psa_status_t psa_attest_proof_of_execution(const psa_msg_t *msg)
     /* store the client ID here for later use in service */
     g_attest_caller_id = msg->client_id;
 
-    /* NS-controlled length: never read more than the local buffer. */
-    if (inbuf_size > sizeof(inbuf)) {
+    if (req_size == 0 || req_size > sizeof(reqbuf) ||
+        msg->in_size[1] != sizeof(bufs) || token_buff_size == 0) {
         return PSA_ERROR_INVALID_ARGUMENT;
     }
 
-    bytes_read = psa_read(msg->handle, 0, inbuf, inbuf_size);
-    if (bytes_read != inbuf_size) {
+    if (psa_read(msg->handle, 0, reqbuf, req_size) != req_size ||
+        psa_read(msg->handle, 1, &bufs, sizeof(bufs)) != sizeof(bufs)) {
         return PSA_ERROR_GENERIC_ERROR;
     }
 
-    sec_pox_view_t view = {0};
-    ser_status_t st = deserialize_ns_pox_call(inbuf, inbuf_size, &view);
-    if (st != SER_OK) {
-        return (st == SER_E2BIG) ? PSA_ERROR_INSUFFICIENT_MEMORY :
-               (st == SER_ECRC)  ? PSA_ERROR_CORRUPTION_DETECTED :
-                                   PSA_ERROR_INVALID_ARGUMENT;
-    }
-
-    if ((view.input_len > 0 && view.input == 0u) ||
-        (view.output_len > 0 && view.output == 0u) ||
-        (view.challenge_len > 0 && view.challenge == NULL)) {
-        return PSA_ERROR_INVALID_ARGUMENT;
-    }
-    if (!view.challenge ||
-        view.challenge_len == 0 ||
-        view.challenge_len > PSA_INITIAL_ATTEST_CHALLENGE_SIZE_64 ||
-        token_buff_size == 0) {
+    if ((bufs.input_len  > 0 && bufs.input  == 0) ||
+        (bufs.output_len > 0 && bufs.output == 0) ||
+        (bufs.output != 0 && bufs.output_len == 0)) {
         return PSA_ERROR_INVALID_ARGUMENT;
     }
 
-    /* Session authentication: same policy as the standalone PoX
-     * partition, but its own instance and build flag
-     * (POX_REQUEST_AUTH_ATT). Invalid signature or replayed request
-     * -> reject. */
-#if POX_REQUEST_AUTH_ATT
-    if (view.session_id == NULL || view.sess_sig == NULL) {
-        POX_LOG_INF("[Attest][PoX] Missing session credentials: rejecting\n");
-        return PSA_ERROR_NOT_PERMITTED;
-    }
-
-    status = attest_session_authenticate(&view);
+    status = attest_session_authenticate(reqbuf, req_size, &bufs, &req);
     if (status != PSA_SUCCESS) {
-        POX_LOG_INF("[Attest][PoX] Session authentication failed (0x%x)\n",
+        POX_LOG_INF("[Attest][PoX] Request rejected (0x%x)\n",
                    (unsigned int)status);
         return status;
     }
-#endif
 
     attest_session_ctx_t sess = {
-        .session_id     = view.session_id,
-        .session_id_len = view.session_id_len,
+        .session_id     = req.session_id,
+        .session_id_len = req.session_id_len,
         .caller_id      = msg->client_id,
-        .sess_sig       = view.sess_sig,
-        .sess_sig_len   = view.sess_sig_len,
 #if POX_REQUEST_AUTH_ATT
         .boot_epoch     = attest_session_get_epoch(),
-        .seq            = view.seq,
+        .seq            = req.seq,
 #endif
     };
 
-    /* input/output are NON-SECURE addresses from the wire request, so
-     * the casts are deliberate and explicit. output_len is a LENGTH,
-     * passed by value. */
-    status = attest_proof_of_execution(view.function_addr_le32,
-                               (const uint8_t *)(uintptr_t)view.input,
-                               view.input_len,
-                               (uint8_t *)(uintptr_t)view.output,
-                               view.output_len,
-                               view.challenge,
-                               view.challenge_len,
+    status = attest_proof_of_execution((uintptr_t)req.faddr,
+                               (const uint8_t *)(uintptr_t)bufs.input,
+                               bufs.input_len,
+                               (uint8_t *)(uintptr_t)bufs.output,
+                               bufs.output_len,
+                               req.nonce,
+                               req.nonce_len,
                                &sess,
                                token_buff,
                                token_buff_size,
@@ -243,7 +221,6 @@ psa_status_t tfm_attestation_service_sfn(const psa_msg_t *msg)
 #ifdef ATTEST_POX
     case TFM_ATTEST_GET_POX:
     {
-        /* Same DMA block as the PoX partition (tfm_pox_dma.h). */
         psa_status_t status = pox_dma_block();
 
         if (status != PSA_SUCCESS) {
@@ -264,9 +241,7 @@ psa_status_t attest_partition_init(void)
     psa_status_t status = attest_init();
 
 #ifdef ATTEST_POX
-    /* Session auth for the PoX path. On failure the partition keeps
-     * running but the PoX path fails closed: every TFM_ATTEST_GET_POX
-     * request is rejected. IAT services are unaffected. */
+    /* On failure every PoX request is rejected; IAT is unaffected. */
     if (attest_session_init() != PSA_SUCCESS) {
         POX_LOG_INF("[Attest][PoX] WARNING: session auth init failed; "
                    "PoX requests will be rejected\n");

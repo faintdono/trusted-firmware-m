@@ -5,30 +5,9 @@
  *
  */
 
-/*
- * pox_key.c
- *
- * PoX signing key registration: imports a hardcoded ECDSA P-256
- * private key into PSA Crypto as a VOLATILE key pair with SIGN usage,
- * re-imported on every boot.
- *
- * With POX_SYMMETRIC_TOKEN the same 32 bytes are imported instead as an
- * HMAC-SHA256 key with SIGN_MESSAGE usage, and the token is a
- * COSE_Mac0. In the dev build these bytes equal TF-M's dummy IAK, so one
- * key file verifies both approaches.
- *
- * TO USE YOUR OWN KEY:
- *   1. openssl ecparam -name prime256v1 -genkey -noout -out pox_priv.pem
- *      openssl ec -in pox_priv.pem -text -noout
- *   2. Copy the 32 hex bytes of the printed `priv:` block (drop the
- *      leading 00 if openssl prints 33) into POX_HARDCODED_PRIV_KEY.
- *   3. Keep the matching public key for your verifier.
- *
- * PRODUCTION SAFETY GUARD: while POX_HARDCODED_PRIV_KEY still holds the
- * placeholder bytes, registration is refused unless
- * POX_ALLOW_PLACEHOLDER_KEY is enabled — an option only visible when
- * TFM_BUILD_TYPE_DEBUG is set, so it cannot be left on in a release.
- */
+/* PoX token key: ECDSA P-256 private scalar, or an HMAC-SHA256 key
+ * with POX_SYMMETRIC_TOKEN. Imported as a volatile key at boot. The
+ * placeholder is refused unless POX_ALLOW_PLACEHOLDER_KEY (debug only). */
 
 #include "pox.h"
 #include "psa/crypto.h"
@@ -36,16 +15,14 @@
 #include <string.h>
 #include <stdint.h>
 
-/* Known-public placeholder bytes shipped in this repo; a byte-for-byte
- * match is refused unless POX_ALLOW_PLACEHOLDER_KEY is set. */
+/* Placeholder: TF-M's public dummy IAK. */
 #define POX_PLACEHOLDER_PRIV_KEY                    \
-    0x00, 0xB4, 0x54, 0xB2, 0x6D, 0x6F, 0x90, 0xA4, \
+    0xA9, 0xB4, 0x54, 0xB2, 0x6D, 0x6F, 0x90, 0xA4, \
     0xEA, 0x31, 0x19, 0x35, 0x64, 0xCB, 0xA9, 0x1F, \
     0xEC, 0x6F, 0x9A, 0x00, 0x2A, 0x7D, 0xC0, 0x50, \
     0x4B, 0x92, 0xA1, 0x93, 0x71, 0x34, 0x58, 0x5F
 
 /* ============================ EDIT BELOW ============================ */
-/* Your own 32-byte ECDSA P-256 private scalar (see file header). */
 static const uint8_t POX_HARDCODED_PRIV_KEY[32] = {
     0xA9, 0xB4, 0x54, 0xB2, 0x6D, 0x6F, 0x90, 0xA4,
     0xEA, 0x31, 0x19, 0x35, 0x64, 0xCB, 0xA9, 0x1F,
@@ -54,15 +31,11 @@ static const uint8_t POX_HARDCODED_PRIV_KEY[32] = {
 };
 /* ============================ EDIT ABOVE ============================ */
 
-/* Compared against POX_HARDCODED_PRIV_KEY by the runtime guard in
- * pox_register_signing_key(). */
+#if !defined(POX_ALLOW_PLACEHOLDER_KEY)
 static const uint8_t pox_placeholder_ref[32] = { POX_PLACEHOLDER_PRIV_KEY };
+#endif
 
-/*
- * For VOLATILE keys psa_set_key_id() is ignored — the system assigns
- * the handle via psa_import_key()'s imported_id output, stored here so
- * sign_pox_token() can use the real value.
- */
+/* Assigned by psa_import_key(). */
 static psa_key_id_t pox_volatile_key_handle = 0;
 
 psa_key_id_t pox_get_signing_key_handle(void)
@@ -70,8 +43,6 @@ psa_key_id_t pox_get_signing_key_handle(void)
     return pox_volatile_key_handle;
 }
 
-/* Import the 32-byte PoX key as a volatile key: a P-256 scalar for
- * ECDSA, or an HMAC-SHA256 key with POX_SYMMETRIC_TOKEN. */
 static psa_status_t import_pox_key(const uint8_t *priv, size_t priv_len)
 {
     psa_key_attributes_t attr = PSA_KEY_ATTRIBUTES_INIT;
@@ -82,8 +53,6 @@ static psa_status_t import_pox_key(const uint8_t *priv, size_t priv_len)
         return PSA_ERROR_INVALID_ARGUMENT;
     }
 
-    /* VOLATILE: lives only for this boot. Do NOT call psa_set_key_id()
-     * — ignored for volatile keys; the handle comes via imported_id. */
     psa_set_key_lifetime(&attr, PSA_KEY_LIFETIME_VOLATILE);
 #ifdef POX_SYMMETRIC_TOKEN
     psa_set_key_usage_flags(&attr, PSA_KEY_USAGE_SIGN_MESSAGE);
@@ -113,10 +82,8 @@ static psa_status_t import_pox_key(const uint8_t *priv, size_t priv_len)
     return PSA_SUCCESS;
 }
 
-/* One-shot registration from pox_init(). */
 psa_status_t pox_register_signing_key(void)
 {
-    /* Fail closed on the known-public placeholder key. */
 #if !defined(POX_ALLOW_PLACEHOLDER_KEY)
     if (memcmp(POX_HARDCODED_PRIV_KEY, pox_placeholder_ref, 32) == 0) {
         POX_LOG_ERR("[PoX] FATAL: placeholder signing key detected in "
@@ -126,7 +93,6 @@ psa_status_t pox_register_signing_key(void)
     }
 #endif
 
-    /* Destroy any previously imported volatile key from a prior call. */
     if (pox_volatile_key_handle != 0) {
         POX_LOG_INF("[PoX] Destroying previous volatile key handle=0x%x\n",
                    (unsigned int)pox_volatile_key_handle);
@@ -137,26 +103,3 @@ psa_status_t pox_register_signing_key(void)
     return import_pox_key(POX_HARDCODED_PRIV_KEY,
                           sizeof(POX_HARDCODED_PRIV_KEY));
 }
-
-#if POX_ALLOW_RUNTIME_KEY_OVERRIDE
-psa_status_t pox_set_signing_key(const uint8_t *priv_key, size_t priv_key_len)
-{
-    if (priv_key == NULL || priv_key_len != 32) {
-        return PSA_ERROR_INVALID_ARGUMENT;
-    }
-
-    /* Destroy the currently registered volatile key, ignore "not found". */
-    if (pox_volatile_key_handle != 0) {
-        psa_status_t status = psa_destroy_key(pox_volatile_key_handle);
-        if (status != PSA_SUCCESS && status != PSA_ERROR_INVALID_HANDLE &&
-            status != PSA_ERROR_DOES_NOT_EXIST) {
-            POX_LOG_INF("[PoX] ERROR: psa_destroy_key failed (%d)\n",
-                       (int)status);
-            return status;
-        }
-        pox_volatile_key_handle = 0;
-    }
-
-    return import_pox_key(priv_key, priv_key_len);
-}
-#endif /* POX_ALLOW_RUNTIME_KEY_OVERRIDE */

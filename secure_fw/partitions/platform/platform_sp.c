@@ -23,9 +23,7 @@
 #include <stdbool.h>
 #include "tfm_pox_dma.h"
 
-/* PoX DMA blocking: only the two PoX paths may block or restore DMA.
- * Any other caller, the NSPE in particular, could otherwise unblock DMA
- * in the middle of a request or stall the NSPE's DMA at will. */
+/* Only the two PoX partitions may block or restore DMA. */
 static bool pox_dma_request_allowed(tfm_platform_ioctl_req_t request,
                                     int32_t client_id)
 {

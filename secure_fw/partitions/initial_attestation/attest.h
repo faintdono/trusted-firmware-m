@@ -11,7 +11,9 @@
 #include "psa/initial_attestation.h"
 #include "psa/client.h"
 #include "tfm_boot_status.h"
+#ifdef ATTEST_POX
 #include "attest_session.h"   /* attest_session_ctx_t + session claim labels */
+#endif
 
 #ifdef __cplusplus
 extern "C" {
@@ -111,18 +113,7 @@ psa_status_t
 initial_attest_get_token_size(size_t challenge_size, size_t *token_size);
 
 /*!
- * \brief Get proof of execution token
- *
- * \param[in]     faddr         Pointer to function address to execute
- * \param[in]     challenge_buf Pointer to challenge buffer
- * \param[in]     challenge_size Size of challenge
- * \param[in]     sess          Validated session context; NULL only when
- *                              session auth is disabled
- * \param[out]    token_buf     Pointer to token buffer
- * \param[in]     token_buf_size Size of token buffer
- * \param[out]    token_size    Pointer to store actual token size
- *
- * \return Returns error code as specified in \ref psa_status_t
+ * \brief Get a proof of execution token.
  */
 #ifdef ATTEST_POX
 psa_status_t

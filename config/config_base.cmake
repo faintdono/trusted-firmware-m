@@ -155,6 +155,19 @@ set(PSA_INITIAL_ATTEST_MAX_TOKEN_SIZE   0x250       CACHE STRING    "The maximum
 set(POX_DMA_BLOCK                       ON          CACHE BOOL      "Block NSPE-programmable DMA for the whole of each PoX request (fails closed on platforms without support)")
 set(ATTEST_POX                          OFF         CACHE BOOL      "Compile the Proof-of-Execution path (TFM_ATTEST_GET_POX) into the Initial Attestation partition")
 
+# PoX follows SYMMETRIC_INITIAL_ATTESTATION; other values are dropped.
+foreach(_pox_sym POX_SYMMETRIC_TOKEN POX_SYMMETRIC_REQUEST_AUTH)
+    if(DEFINED CACHE{${_pox_sym}})
+        if(NOT ((${_pox_sym} AND SYMMETRIC_INITIAL_ATTESTATION) OR
+                (NOT ${_pox_sym} AND NOT SYMMETRIC_INITIAL_ATTESTATION)))
+            message(WARNING "${_pox_sym} follows SYMMETRIC_INITIAL_ATTESTATION "
+                            "(${SYMMETRIC_INITIAL_ATTESTATION}); the value given is ignored.")
+        endif()
+        unset(${_pox_sym} CACHE)
+    endif()
+    set(${_pox_sym} ${SYMMETRIC_INITIAL_ATTESTATION})
+endforeach()
+
 set(TFM_PARTITION_PROOF_OF_EXECUTION    OFF         CACHE BOOL      "Enable Proof of Execution partition")
 
 set(TFM_PARTITION_PLATFORM              OFF         CACHE BOOL      "Enable Platform partition")

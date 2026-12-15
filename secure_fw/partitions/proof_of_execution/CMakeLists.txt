@@ -10,11 +10,8 @@ endif()
 
 cmake_minimum_required(VERSION 3.21)
 
-# The MAC sources of t_cose are compiled only with symmetric Initial
-# Attestation (lib/ext/t_cose/tfm_t_cose.cmake).
-if (POX_SYMMETRIC_TOKEN AND NOT SYMMETRIC_INITIAL_ATTESTATION)
-    message(FATAL_ERROR "POX_SYMMETRIC_TOKEN requires SYMMETRIC_INITIAL_ATTESTATION=ON")
-endif()
+# POX_SYMMETRIC_TOKEN and POX_SYMMETRIC_REQUEST_AUTH are derived from
+# SYMMETRIC_INITIAL_ATTESTATION (config/config_base.cmake).
 
 add_library(tfm_app_rot_partition_pox STATIC)
 
@@ -25,7 +22,6 @@ target_sources(tfm_app_rot_partition_pox
         tfm_pox_reg_mngr.c
         pox_core.c
         pox_execute.c
-        pox_deserializer.c
         pox_iat_decoder.c
         pox_encoder.c
         pox_key.c
@@ -68,7 +64,6 @@ target_link_libraries(tfm_app_rot_partition_pox
 # Plumb Kconfig values down into C code
 target_compile_definitions(tfm_app_rot_partition_pox
     PRIVATE
-        $<$<BOOL:${POX_ALLOW_RUNTIME_KEY_OVERRIDE}>:POX_ALLOW_RUNTIME_KEY_OVERRIDE=1>
         $<$<BOOL:${POX_ALLOW_PLACEHOLDER_KEY}>:POX_ALLOW_PLACEHOLDER_KEY=1>
         $<$<BOOL:${POX_REQUEST_AUTH}>:POX_REQUEST_AUTH=1>
         $<$<BOOL:${POX_DMA_BLOCK}>:POX_DMA_BLOCK=1>

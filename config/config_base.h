@@ -153,9 +153,15 @@
 #define ATTEST_INCLUDE_COSE_KEY_ID             0
 #endif
 
-/* The stack size of the Initial Attestation Secure Partition */
+/* The stack size of the Initial Attestation Secure Partition. The PoX
+ * path (ATTEST_POX) verifies the request and signs the token on the
+ * same stack, so it needs more. */
 #ifndef ATTEST_STACK_SIZE
+#ifdef ATTEST_POX
+#define ATTEST_STACK_SIZE                      0x1000
+#else
 #define ATTEST_STACK_SIZE                      0x800
+#endif
 #endif
 
 /* Set the initial attestation token profile */

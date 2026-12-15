@@ -379,21 +379,10 @@ int32_t ppc_init_cfg(void)
 #include <stdbool.h>
 #include "tfm_pox_dma.h"
 
-/*
- * DMA0 and DMA1 are the general-purpose DMA engines the NSPE can program
- * (both have Non-secure rules above). For the length of a PoX request:
- *
- *  1. their registers become Secure-only in the AHB secure controller, so
- *     the NSPE (F included) can neither re-enable nor reprogram them;
- *  2. their clocks are turned on if needed, because a gated controller
- *     keeps its configuration and would resume if the NSPE re-enabled its
- *     clock through SYSCON, which stays Non-secure;
- *  3. every channel and the controller itself are disabled, and the
- *     service waits until no channel is busy.
- *
- * pox_plat_dma_unblock() restores what was saved, in reverse order.
- * Other bus masters (USB, SDIO, the second core) are not covered here.
- */
+/* Block DMA0/DMA1: make them Secure-only, clock them (a gated one
+ * would resume if the NSPE re-enabled its clock), then stop every
+ * channel. Unblock restores in reverse. Other bus masters are not
+ * covered. */
 
 #define POX_DMA_RULE_SECURE_PRIV  0x3U
 #define POX_DMA_IDLE_SPIN         100000U

@@ -736,18 +736,8 @@ void ppc_clear_irq(void)
 #include <stdbool.h>
 #include "tfm_pox_dma.h"
 
-/*
- * AN521 has four PL081 DMA controllers on AHB expansion 1, which
- * ppc_init_cfg() grants to the Non-secure world. For the length of a PoX
- * request:
- *
- *  1. the PPC takes them back, so the NSPE (F included) can neither
- *     re-enable nor reprogram them;
- *  2. every enabled channel and each controller is disabled, and the
- *     service waits until no channel is enabled.
- *
- * pox_plat_dma_unblock() restores what was saved, in reverse order.
- */
+/* Block the four NS PL081 DMA controllers: make them Secure-only in
+ * the PPC, then stop every channel. Unblock restores in reverse. */
 
 #define POX_PL081_COUNT          4U
 #define POX_PL081_CHANNELS       2U

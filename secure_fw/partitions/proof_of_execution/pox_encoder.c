@@ -5,14 +5,6 @@
  *
  */
 
-/*
- * pox_encoder.c
- *
- * Encodes the PoX CBOR claims map from decoded IAT claims plus the
- * extension claims (faddr, input_value, exec_output). CCA-only claims are guarded
- * by #if ATTEST_TOKEN_PROFILE_ARM_CCA so the file also compiles under
- * the PSA_IOT_1 and PSA_2_0_0 profiles.
- */
 
 #include "pox_encoder.h"
 #include "tfm_attest_iat_defs.h"
@@ -35,8 +27,6 @@ psa_status_t encode_pox_claims(const IATClaims *iat,
         return PSA_ERROR_INVALID_ARGUMENT;
     }
 
-    /* Bound the claim here rather than trusting the caller's size_t:
-     * a longer value silently changes what verifiers must parse. */
     if (!exec_output || exec_output_len == 0u ||
         exec_output_len > POX_EXEC_OUTPUT_MAX) {
         return PSA_ERROR_INVALID_ARGUMENT;
@@ -46,27 +36,13 @@ psa_status_t encode_pox_claims(const IATClaims *iat,
     QCBOREncode_Init(&ec, (UsefulBuf){ scratch, scratch_sz });
     QCBOREncode_OpenMap(&ec);
 
-    /*
-     * Claim ordering matches attest_pox_create_token() in attest_core.c:
-     *   faddr, input_value, exec_output, nonce,
-     *   then claim_query_funcs order:
-     *     boot_seed (PSA_IOT/2_0_0), instance_id, implementation_id,
-     *     caller_id (PSA_IOT/2_0_0), security_lifecycle, sw_components,
-     *     profile_definition, verification_service, cert_ref
-     *   CCA: instance_id, implementation_id, security_lifecycle,
-     *        sw_components, profile_definition, hash_algo_id,
-     *        platform_config, verification_service
-     */
+    /* Claim order matches attest_pox_create_token(). */
 
     QCBOREncode_AddUInt64ToMapN(&ec, IAT_POX_FADDR, (uint64_t)faddr);
 
-    /* F's input as captured before it ran, matching
-     * attest_add_input_value(). */
     QCBOREncode_AddBytesToMapN(&ec, IAT_POX_INPUT_VALUE,
         (UsefulBufC){ exec_in->value, exec_in->len });
 
-    /* Byte string of the whole attested value, matching
-     * attest_add_execution_value() on the attestation-partition path. */
     QCBOREncode_AddBytesToMapN(&ec, IAT_POX_OUT,
                                (UsefulBufC){ exec_output, exec_output_len });
 
@@ -80,7 +56,6 @@ psa_status_t encode_pox_claims(const IATClaims *iat,
             QCBOREncode_AddBytesToMapN(&ec, POX_LABEL_SESSION_ID,
                 (UsefulBufC){ sess->session_id, sess->session_id_len });
         }
-        /* SPM-supplied, cannot be forged by the NS caller */
         QCBOREncode_AddInt64ToMapN(&ec, POX_LABEL_CALLER_ID,
                                    (int64_t)sess->caller_id);
 #if POX_REQUEST_AUTH
@@ -125,8 +100,7 @@ psa_status_t encode_pox_claims(const IATClaims *iat,
             const SwComponent *sw = &iat->sw[i];
             QCBOREncode_OpenMap(&ec);
 
-            /* Field order matches attestation partition boot-data encoding:
-             * type(1), version(4), signer_id(5), meas_desc(6), measurement(2) */
+            /* Same field order as the attestation boot-data encoding. */
             if (sw->has_type && sw->type[0] != '\0') {
                 QCBOREncode_AddTextToMapN(&ec,
                     IAT_SW_COMPONENT_MEASUREMENT_TYPE,

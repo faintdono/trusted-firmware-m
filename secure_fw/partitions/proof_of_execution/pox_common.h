@@ -5,13 +5,6 @@
  *
  */
 
-/*
- * pox_common.h
- *
- * Shared types for the PoX IAT decoder and encoder.
- * IATClaims mirrors the EAT claims emitted by the attestation service,
- * with CCA-only fields guarded by ATTEST_TOKEN_PROFILE_ARM_CCA.
- */
 
 #ifndef POX_COMMON_H
 #define POX_COMMON_H
@@ -21,14 +14,7 @@
 #include <stdbool.h>
 #include "config_tfm.h"   /* pulls in ATTEST_TOKEN_PROFILE_* defines */
 
-/*
- * Session-auth claim labels: CBOR private-use range (negative, below
- * the -65536 boundary reserved by CoRIM/EAT). The verifier's request
- * signature is not echoed: a token is issued only after it verified.
- * SEQ lets an auditor order executions within a boot (and, with
- * BOOT_EPOCH, across boots). -65540 was SESS_SIG; retired, do not
- * reuse.
- */
+/* Session claim labels (private-use range). -65540 is retired. */
 #define POX_LABEL_SESSION_ID    (-65537)
 #define POX_LABEL_CALLER_ID     (-65538)
 #define POX_LABEL_BOOT_EPOCH    (-65539)

@@ -5,11 +5,6 @@
  *
  */
 
-/*
- * pox_core.c
- *
- * Proof-of-Execution core logic; see pox.h for the flow.
- */
 
 #include "pox.h"
 #include "pox_encoder.h"
@@ -18,7 +13,6 @@
 
 #include "psa/client.h"
 #include "psa/initial_attestation.h"
-#include "tfm_crypto_defs.h"
 
 #ifdef POX_SYMMETRIC_TOKEN
 #include "t_cose/t_cose_mac_compute.h"
@@ -28,6 +22,17 @@
 #include "t_cose/t_cose_key.h"
 #include "t_cose/t_cose_common.h"
 #include "pox_log.h"
+
+/* Decode the IAT, run F, encode and sign the PoX token. The IAT
+ * nonce must equal challenge_buf. */
+static psa_status_t
+pox_create_token(const uint8_t *iat_token_buf, size_t iat_token_sz,
+                 uintptr_t faddr,
+                 const uint8_t *input,  uint32_t  input_len,
+                 uint8_t       *output, uint32_t *output_len,
+                 const uint8_t *challenge_buf, size_t challenge_size,
+                 const pox_session_ctx_t *sess,
+                 uint8_t *report_buf, size_t *report_size);
 
 #include <string.h>
 
@@ -52,9 +57,7 @@ static psa_status_t get_iat(const uint8_t *challenge, size_t challenge_size,
 }
 
 #ifdef POX_SYMMETRIC_TOKEN
-/* POX_SYMMETRIC_TOKEN: protect the token with HMAC-SHA256 (COSE_Mac0)
- * under the partition's own symmetric key, the way Initial Attestation
- * does with a symmetric IAK. The Verifier must then hold that key. */
+/* POX_SYMMETRIC_TOKEN: COSE_Mac0 under the partition's HMAC key. */
 static psa_status_t sign_pox_token(const uint8_t *payload, size_t payload_len,
                                    uint8_t *report_buf, size_t report_buf_sz,
                                    size_t *report_len)
@@ -124,8 +127,7 @@ proof_of_execution(uintptr_t faddr,
         return PSA_ERROR_INVALID_ARGUMENT;
     }
 
-    /* F must be in non-secure flash: only there does the boot
-     * measurement in the token still describe the code that runs. */
+    /* F must be in NS flash. */
     if (!pox_ns_faddr_ok(faddr)) {
         POX_LOG_INF("[PoX] ERROR: function address is not in NS flash\n");
         return PSA_ERROR_INVALID_ARGUMENT;
@@ -149,7 +151,7 @@ proof_of_execution(uintptr_t faddr,
                             (uint8_t *)token_buf, token_size);
 }
 
-psa_status_t pox_create_token(const uint8_t *iat_token_buf, size_t iat_token_sz,
+static psa_status_t pox_create_token(const uint8_t *iat_token_buf, size_t iat_token_sz,
                                uintptr_t faddr,
                                const uint8_t *input,  uint32_t input_len,
                                uint8_t       *output, uint32_t *output_len,
@@ -170,11 +172,7 @@ psa_status_t pox_create_token(const uint8_t *iat_token_buf, size_t iat_token_sz,
         return status;
     }
 
-    /*
-     * The verifier nonce IS the IAT challenge: the attestation service
-     * must have embedded exactly the authenticated bytes. A mismatch
-     * means substitution or corruption, so no token may be issued.
-     */
+    /* The IAT must carry exactly the authenticated nonce. */
     if (challenge_buf == NULL ||
         claims.nonce_len != challenge_size ||
         memcmp(claims.nonce, challenge_buf, challenge_size) != 0) {
@@ -183,13 +181,6 @@ psa_status_t pox_create_token(const uint8_t *iat_token_buf, size_t iat_token_sz,
         return PSA_ERROR_CORRUPTION_DETECTED;
     }
 
-    /* Checked here too: this function is also an entry point. */
-    if (!pox_ns_faddr_ok(faddr)) {
-        return PSA_ERROR_INVALID_ARGUMENT;
-    }
-
-    /* Copy F's input into Secure memory right before F runs: F can
-     * rewrite it, and the token must show what it started from. */
     struct ns_exec_input exec_in;
     status = pox_ns_capture_input(input, input_len, &exec_in);
     if (status != PSA_SUCCESS) {
@@ -209,17 +200,13 @@ psa_status_t pox_create_token(const uint8_t *iat_token_buf, size_t iat_token_sz,
         }
         POX_LOG_INF("[PoX] ns_execute return code: %d\n", exec_result);
 
-        /* Nothing ran - a token here would attest an execution that
-         * never happened. */
+        /* Nothing ran: no token. */
         if (exec_result == POX_EXEC_ERR_BAD_OUTPUT) {
             return PSA_ERROR_INVALID_ARGUMENT;
         }
     }
 
-    /* Attest the Secure snapshot, never the caller's buffer (see
-     * struct ns_exec_snapshot): the whole captured output where there
-     * is one, the call's return code as a single byte otherwise (the
-     * void-call behaviour). */
+    /* Attest the Secure snapshot; with no output, the return code. */
     uint8_t  exec_fallback = (uint8_t)exec_result;
     const uint8_t *exec_output;
     size_t         exec_output_len;

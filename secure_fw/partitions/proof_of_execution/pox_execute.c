@@ -19,8 +19,6 @@ bool pox_ns_buffer_ok(const void *p, uint32_t len)
         return false;
     }
 
-    /* Security attribution only; no CMSE_MPU_* flag, the NS MPU config
-     * is the NS world's business. */
     return cmse_check_address_range((void *)p, (size_t)len,
                                     CMSE_NONSECURE) != NULL;
 }
@@ -49,7 +47,6 @@ int ns_execute(uintptr_t faddr, const uint8_t *input, uint32_t input_len,
         return -1;
     }
 
-    /* Validate the output buffer before running anything. */
     uint32_t produced = (output_len != NULL) ? *output_len : 0u;
     uint32_t take = (produced < POX_EXEC_OUTPUT_MAX)
                     ? produced : POX_EXEC_OUTPUT_MAX;
@@ -62,8 +59,7 @@ int ns_execute(uintptr_t faddr, const uint8_t *input, uint32_t input_len,
     ns_function_ptr_with_args_t ns_function = (ns_function_ptr_with_args_t)(faddr | 1U);
     int ret = ns_function(input, input_len, output, output_len);
 
-    /* Capture here and nowhere else: any later read of the NS buffer
-     * gets memory the attested function no longer controls. */
+    /* Copy while still Secure. */
     if (snap != NULL && output != NULL && take > 0u) {
         for (uint32_t i = 0; i < take; i++) {
             snap->out[i] = output[i];

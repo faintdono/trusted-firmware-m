@@ -1,0 +1,33 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: PoX <pox@localhost>
+Date: Tue, 15 Dec 2026 00:00:00 +0000
+Subject: [PATCH] Abort the HMAC operation when validation fails
+
+A failed psa_mac_verify_finish() leaves the operation active. TF-M
+frees a crypto operation slot only on success or abort, so each
+rejected COSE_Mac0 tag kept one slot until the service ran out.
+
+---
+ crypto_adapters/t_cose_psa_crypto.c | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/crypto_adapters/t_cose_psa_crypto.c b/crypto_adapters/t_cose_psa_crypto.c
+--- a/crypto_adapters/t_cose_psa_crypto.c
++++ b/crypto_adapters/t_cose_psa_crypto.c
+@@ -673,6 +673,13 @@
+     }
+ 
+     psa_ret = psa_mac_verify_finish(&hmac_ctx->op_ctx, tag.ptr, tag.len);
++    if(psa_ret != PSA_SUCCESS) {
++        /* A failed finish leaves the operation active. Abort it, or a
++         * PSA Crypto service that frees operation slots only on success
++         * or abort (TF-M) keeps the slot: every rejected tag would use
++         * one up. */
++        (void)psa_mac_abort(&hmac_ctx->op_ctx);
++    }
+ 
+     return psa_status_to_t_cose_error_hmac(psa_ret);
+ }
+-- 
+2.39.0
+

@@ -29,7 +29,7 @@ extern "C" {
 #define IAT_NONCE                          (IAT_ARM_RANGE_BASE - 8)
 #define IAT_INSTANCE_ID                    (IAT_ARM_RANGE_BASE - 9)
 #define IAT_VERIFICATION_SERVICE           (IAT_ARM_RANGE_BASE - 10)
-#define IAT_POX_IA                         (IAT_ARM_RANGE_BASE - 11)
+/* -11 is reserved (unused); do not reuse. */
 #define IAT_POX_FADDR                      (IAT_ARM_RANGE_BASE - 12)
 /* -13 (FUNC_HASH) and -15 (INPUT_HASH) are retired; do not reuse. */
 #define IAT_POX_INPUT_VALUE                (IAT_ARM_RANGE_BASE - 14)

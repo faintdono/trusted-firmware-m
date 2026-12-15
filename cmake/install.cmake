@@ -117,7 +117,7 @@ if (TFM_PARTITION_INITIAL_ATTESTATION)
             DESTINATION ${INSTALL_INTERFACE_INC_DIR}/psa)
     install(FILES       ${INTERFACE_INC_DIR}/tfm_attest_defs.h
                         ${INTERFACE_INC_DIR}/tfm_attest_iat_defs.h
-                        ${INTERFACE_INC_DIR}/tfm_pox_wire.h
+                        ${INTERFACE_INC_DIR}/tfm_pox_request.h
             DESTINATION ${INSTALL_INTERFACE_INC_DIR})
 endif()
 
@@ -201,9 +201,9 @@ if (TFM_PARTITION_PROOF_OF_EXECUTION)
             DESTINATION ${INSTALL_INTERFACE_SRC_DIR})
 endif()
 
-# Wire serializer is shared by both PoX paths
+# Request encoder, shared by both PoX paths
 if (ATTEST_POX OR TFM_PARTITION_PROOF_OF_EXECUTION)
-    install(FILES       ${INTERFACE_SRC_DIR}/tfm_pox_wire.c
+    install(FILES       ${INTERFACE_SRC_DIR}/tfm_pox_request.c
             DESTINATION ${INSTALL_INTERFACE_SRC_DIR})
 endif()
 

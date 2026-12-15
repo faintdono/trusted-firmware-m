@@ -70,6 +70,12 @@ tfm_invalid_config(TFM_PARTITION_FIRMWARE_UPDATE AND NOT MCUBOOT_DATA_SHARING)
 
 tfm_invalid_config(ITS_ENCRYPTION AND PSA_FRAMEWORK_HAS_MM_IOVEC )
 
+####################### Initial Attestation: PoX path ##########################
+
+# Weak manifest dependencies of the PoX path.
+tfm_invalid_config(ATTEST_POX AND NOT TFM_PARTITION_PLATFORM)
+tfm_invalid_config(POX_REQUEST_AUTH_ATT AND NOT TFM_PARTITION_INTERNAL_TRUSTED_STORAGE)
+
 ####################### Protected Storage Partition ###############################
 
 # PS only uses the platform partition when PS_ROLLBACK_PROTECTION is ON, but

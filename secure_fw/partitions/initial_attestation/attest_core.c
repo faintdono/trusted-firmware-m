@@ -11,7 +11,9 @@
 #include "psa/client.h"
 #include "attest.h"
 #include "attest_boot_data.h"
+#ifdef ATTEST_POX
 #include "attest_execute.h"   /* attest_ns_execute(), struct ns_exec_snapshot */
+#endif
 #include "attest_key.h"
 #include "attest_token.h"
 #include "config_tfm.h"
@@ -141,7 +143,7 @@ attest_add_all_sw_components(struct attest_token_encode_ctx *token_ctx)
                                         (int64_t)NO_SW_COMPONENT_FIXED_VALUE);
 #else
         /* Mandatory to have SW components claim in the token */
-        POX_LOG_ERR("[ERR][Attest] Boot record is not available\r\n");
+        LOG_ERRFMT("[ERR][Attest] Boot record is not available\r\n");
         return PSA_ATTEST_ERR_CLAIM_UNAVAILABLE;
 #endif
     }
@@ -266,14 +268,14 @@ attest_add_profile_definition(struct attest_token_encode_ctx *token_ctx)
 
     /* Check for mismatches between the value returned by HAL and Build options */
     if (size == 0) {
-        POX_LOG_INF("[Attest] The platform did not return a profile_definition\r\n");
+        LOG_INFFMT("[Attest] The platform did not return a profile_definition\r\n");
         profile.ptr = profile_definition;
         profile.len = sizeof(profile_definition) - 1;
     } else if (size != (sizeof(profile_definition) - 1) || strncmp(profile_definition, (const char *)buf, size)) {
-        POX_LOG_ERR("[Attest] Using a mismatched profile_definition received from the HAL\r\n");
+        LOG_ERRFMT("[Attest] Using a mismatched profile_definition received from the HAL\r\n");
     }
 
-    POX_LOG_INF("[Attest] Encoding profile_definition (size: %d): %s\r\n", profile.len, profile.ptr);
+    LOG_INFFMT("[Attest] Encoding profile_definition (size: %d): %s\r\n", profile.len, profile.ptr);
     attest_token_encode_add_tstr(token_ctx,
                                  IAT_PROFILE_DEFINITION,
                                  &profile);
@@ -493,14 +495,7 @@ attest_add_nonce_claim(struct attest_token_encode_ctx   *token_ctx,
     return PSA_ATTEST_ERR_SUCCESS;
 }
 #ifdef ATTEST_POX
-/*!
- * \brief Static function to add the faddr to proof of execution.
- *
- * \param[in]  token_ctx  Token encoding context
- * \param[in]  faddr      Pointer to Function Address
- *
- * \return Returns error code as specified in \ref psa_attest_err_t
- */
+/* Add the faddr claim. */
 static enum psa_attest_err_t
 attest_add_faddr(struct attest_token_encode_ctx *token_ctx,
                  const uintptr_t *faddr)
@@ -512,13 +507,7 @@ attest_add_faddr(struct attest_token_encode_ctx *token_ctx,
     return PSA_ATTEST_ERR_SUCCESS;
 }
 
-/*!
- * \brief Static function to add the function's input, as captured
- *        before it ran, to proof of execution.
- *
- * \param[in]  token_ctx  Token encoding context
- * \param[in]  exec_in    Secure-memory copy of the input
- */
+/* Add the input claim (input as captured before F ran). */
 static void
 attest_add_input_value(struct attest_token_encode_ctx *token_ctx,
                        const struct ns_exec_input *exec_in)
@@ -530,14 +519,7 @@ attest_add_input_value(struct attest_token_encode_ctx *token_ctx,
     attest_token_encode_add_bstr(token_ctx, IAT_POX_INPUT_VALUE, &claim_value);
 }
 
-/*!
- * \brief Static function to add the execution value to proof of execution.
- *
- * \param[in]  token_ctx        Token encoding context
- * \param[in]  execution_value  Pointer to execution value
- *
- * \return Returns error code as specified in \ref psa_attest_err_t
- */
+/* Add the execution value claim. */
 static enum psa_attest_err_t
 attest_add_execution_value(struct attest_token_encode_ctx *token_ctx,
                            const uint8_t *execution_value,
@@ -553,7 +535,6 @@ attest_add_execution_value(struct attest_token_encode_ctx *token_ctx,
                (unsigned int)execution_value_len,
                (unsigned int)execution_value[0]);
 
-    /* Secure snapshot, outlives this call: reference it directly. */
     claim_value.ptr = execution_value;
     claim_value.len = execution_value_len;
 
@@ -829,8 +810,7 @@ attest_pox_create_token(uintptr_t faddr,
     int32_t cose_algorithm_id;
     int execute_value = 0;
 
-    /* F must be in non-secure flash: only there does the boot
-     * measurement in the token still describe the code that runs. */
+    /* F must be in NS flash. */
     if (!attest_ns_faddr_ok(faddr))
     {
         return PSA_ATTEST_ERR_INVALID_INPUT;
@@ -842,9 +822,6 @@ attest_pox_create_token(uintptr_t faddr,
         return attest_err;
     }
 
-    /* Get started creating the token. This sets up the CBOR and COSE contexts
-     * which causes the COSE headers to be constructed.
-     */
     token_err = attest_token_encode_start(&attest_token_ctx,
                                           key_select,        /* key_select   */
                                           cose_algorithm_id, /* alg_select   */
@@ -855,8 +832,6 @@ attest_pox_create_token(uintptr_t faddr,
         attest_err = error_mapping_to_psa_attest_err_t(token_err);
         goto error;
     }
-    /* Copy F's input into Secure memory right before F runs: F can
-     * rewrite it, and the token must show what it started from. */
     struct ns_exec_input exec_in;
     if (attest_ns_capture_input(input, input_len, &exec_in) != PSA_SUCCESS)
     {
@@ -864,10 +839,7 @@ attest_pox_create_token(uintptr_t faddr,
         goto error;
     }
 
-    /* F runs on every path, as in the standalone partition: a token
-     * must never attest an execution that did not happen. Without an
-     * input or output buffer F is called with no arguments and its
-     * return code is what the token attests. */
+    /* F always runs; with no buffers, its return code is attested. */
     struct ns_exec_snapshot exec_snap = { 0 };
     if (input_len == 0 || input == NULL || output == NULL)
     {
@@ -875,16 +847,13 @@ attest_pox_create_token(uintptr_t faddr,
     }
     else
     {
-        /* Secure storage the non-secure world cannot write; passing
-         * the caller's length through as a pointer would hand the
-         * secure world an NS-controlled value to dereference. */
+        /* Length kept in Secure memory. */
         uint32_t exec_out_len = output_len;
 
         execute_value = attest_ns_execute(faddr, input, input_len, output,
                                    &exec_out_len, &exec_snap);
 
-        /* Nothing ran - a token here would attest an execution that
-         * never happened. */
+        /* Nothing ran: no token. */
         if (execute_value == ATTEST_EXEC_ERR_BAD_OUTPUT) {
             attest_err = PSA_ATTEST_ERR_INVALID_INPUT;
             goto error;
@@ -897,10 +866,7 @@ attest_pox_create_token(uintptr_t faddr,
         goto error;
     }
     attest_add_input_value(&attest_token_ctx, &exec_in);
-    /* Encode from the Secure snapshot: the NS buffer is attacker-
-     * writable and the claim is encoded at least one call later.
-     * Whole captured output where there is one, the call's return code
-     * as a single byte otherwise (the void-call behaviour). */
+    /* Encode from the Secure snapshot, never the NS buffer. */
     {
         uint8_t        exec_fallback = (uint8_t)execute_value;
         const uint8_t *exec_val      = &exec_fallback;
@@ -924,11 +890,7 @@ attest_pox_create_token(uintptr_t faddr,
         goto error;
     }
 
-    /* Session-authentication claims, mirroring the standalone PoX
-     * partition's encoder (private-use labels). MUST stay after
-     * attest_token_encode_start(): the encode context is uninitialized
-     * before it, and adding claims then writes through wild pointers
-     * (secure BusFault). */
+    /* Session claims. Must come after attest_token_encode_start(). */
     if (sess != NULL)
     {
         if (sess->session_id != NULL && sess->session_id_len > 0)
@@ -939,7 +901,6 @@ attest_pox_create_token(uintptr_t faddr,
             attest_token_encode_add_bstr(&attest_token_ctx,
                                          POX_LABEL_SESSION_ID, &sid);
         }
-        /* SPM-supplied, cannot be forged by the NS caller */
         attest_token_encode_add_integer(&attest_token_ctx,
                                         POX_LABEL_CALLER_ID,
                                         (int64_t)sess->caller_id);
@@ -961,9 +922,6 @@ attest_pox_create_token(uintptr_t faddr,
             goto error;
         }
     }
-    /* Finish up creating the token. This is where the actual signature
-     * is generated. This finishes up the CBOR encoding too.
-     */
     token_err = attest_token_encode_finish(&attest_token_ctx, completed_token);
     attest_err = error_mapping_to_psa_attest_err_t(token_err);;
 error:

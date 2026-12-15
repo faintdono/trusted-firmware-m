@@ -26,7 +26,6 @@ target_sources(tfm_psa_rot_partition_attestation PRIVATE
     $<$<BOOL:${SYMMETRIC_INITIAL_ATTESTATION}>:attest_symmetric_key.c>
     attest_token_encode.c
     $<$<BOOL:${ATTEST_POX}>:attest_execute.c>
-    $<$<BOOL:${ATTEST_POX}>:attest_deserializer.c>
     $<$<BOOL:${ATTEST_POX}>:attest_session.c>
 )
 
@@ -68,13 +67,7 @@ target_compile_definitions(tfm_psa_rot_partition_attestation
         $<$<BOOL:${SYMMETRIC_INITIAL_ATTESTATION}>:SYMMETRIC_INITIAL_ATTESTATION>
         $<$<NOT:$<BOOL:${PLATFORM_DEFAULT_ATTEST_HAL}>>:CLAIM_VALUE_CHECK>
         $<$<NOT:$<BOOL:${SYMMETRIC_INITIAL_ATTESTATION}>>:ATTEST_KEY_BITS=${ATTEST_KEY_BITS}>
-        # PoX inside the attestation partition (TFM_ATTEST_GET_POX):
-        # deserializer, NS-function execution, token path, session auth.
         $<$<BOOL:${ATTEST_POX}>:ATTEST_POX=1>
-        # PoX request auth for the TFM_ATTEST_GET_POX path. Own instance
-        # and own flag (POX_REQUEST_AUTH_ATT), independent from the
-        # standalone PoX partition's POX_REQUEST_AUTH, so the two paths
-        # can be built authenticated/unauthenticated separately.
         $<$<BOOL:${POX_REQUEST_AUTH_ATT}>:POX_REQUEST_AUTH_ATT=1>
         $<$<BOOL:${POX_DMA_BLOCK}>:POX_DMA_BLOCK=1>
         $<$<BOOL:${POX_SYMMETRIC_REQUEST_AUTH}>:POX_SYMMETRIC_REQUEST_AUTH=1>
@@ -108,4 +101,6 @@ target_link_libraries(tfm_partitions
 target_compile_definitions(tfm_config
     INTERFACE
         TFM_PARTITION_INITIAL_ATTESTATION
+        # Global, so load_info and the stack agree on ATTEST_STACK_SIZE.
+        $<$<BOOL:${ATTEST_POX}>:ATTEST_POX=1>
 )

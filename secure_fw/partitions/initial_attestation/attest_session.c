@@ -159,8 +159,7 @@ psa_status_t attest_session_init(void)
     }
 
     psa_set_key_lifetime(&attr, PSA_KEY_LIFETIME_VOLATILE);
-    psa_set_key_usage_flags(&attr, PSA_KEY_USAGE_VERIFY_MESSAGE |
-                                   PSA_KEY_USAGE_VERIFY_HASH);
+    psa_set_key_usage_flags(&attr, PSA_KEY_USAGE_VERIFY_MESSAGE);
     psa_set_key_algorithm(&attr, PSA_ALG_ECDSA(PSA_ALG_SHA_256));
     psa_set_key_type(&attr,
         PSA_KEY_TYPE_ECC_PUBLIC_KEY(PSA_ECC_FAMILY_SECP_R1));

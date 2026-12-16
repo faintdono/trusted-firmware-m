@@ -852,12 +852,11 @@ attest_pox_create_token(uintptr_t faddr,
 
         execute_value = attest_ns_execute(faddr, input, input_len, output,
                                    &exec_out_len, &exec_snap);
-
-        /* Nothing ran: no token. */
-        if (execute_value == ATTEST_EXEC_ERR_BAD_OUTPUT) {
-            attest_err = PSA_ATTEST_ERR_INVALID_INPUT;
-            goto error;
-        }
+    }
+    /* Nothing ran: no token. */
+    if (execute_value == ATTEST_EXEC_ERR_BAD_OUTPUT) {
+        attest_err = PSA_ATTEST_ERR_INVALID_INPUT;
+        goto error;
     }
     attest_err = attest_add_faddr(&attest_token_ctx,
                                   &faddr);

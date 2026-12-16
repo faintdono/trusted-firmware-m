@@ -52,7 +52,7 @@ static bool pox_overlap(uintptr_t a, uintptr_t alen, uintptr_t b, uintptr_t blen
 
 /* The NS stack F will run on: [*lim, *sp). False unless the stack has
  * a hardware limit (PSPLIM_NS/MSPLIM_NS), so F's frames cannot grow
- * past it into other NS memory. */
+ * past it into other NS memory, and unless it lies in NS SRAM. */
 static bool pox_ns_stack(uintptr_t *sp, uintptr_t *lim)
 {
     if ((__get_CONTROL() & 1u) != 0u) {
@@ -72,7 +72,12 @@ static bool pox_ns_stack(uintptr_t *sp, uintptr_t *lim)
         *sp  = __TZ_get_MSP_NS();
         *lim = __TZ_get_MSPLIM_NS();
     }
-    return *lim != 0u && *lim < *sp;
+    /* The stack itself must lie in NS SRAM: [lim, sp) with sp at most
+     * one past the end. Elsewhere (peripheral RAM, flash) the service's
+     * other checks would not describe the memory F's frames use. */
+    return *lim != 0u && *lim < *sp &&
+           *lim >= (uintptr_t)NS_DATA_START &&
+           *sp <= (uintptr_t)NS_DATA_LIMIT + 1u;
 }
 
 /* F's buffers must not change under F except by F's own writes to its
@@ -155,8 +160,17 @@ int ns_execute_void(uintptr_t faddr)
         return -1;
     }
 
-    ns_function_ptr_void_t ns_function = (ns_function_ptr_void_t)(faddr | 1U);
-    int ret = ns_function();
+    /* No buffers, but F still runs on the NS stack: require its limit. */
+    if (!pox_ns_layout_ok(NULL, 0u, NULL, 0u)) {
+        POX_LOG_ERR("[Secure] ERROR: no NS stack limit.\n");
+        return POX_EXEC_ERR_BAD_OUTPUT;
+    }
+
+    /* F has the fixed four-argument signature: pass no buffers
+     * explicitly, so it never sees leftover register values. */
+    ns_function_ptr_with_args_t ns_function =
+        (ns_function_ptr_with_args_t)(faddr | 1U);
+    int ret = ns_function(NULL, 0u, NULL, NULL);
 
     return ret;
 }

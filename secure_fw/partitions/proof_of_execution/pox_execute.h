@@ -13,7 +13,6 @@
 #include "tfm_pox_request.h"   /* POX_INPUT_CLAIM_MAX */
 
 typedef int (*ns_function_ptr_with_args_t)(const uint8_t *input, uint32_t input_len, uint8_t *output, uint32_t *output_len) __attribute__((cmse_nonsecure_call));
-typedef int (*ns_function_ptr_void_t)(void) __attribute__((cmse_nonsecure_call));
 
 /* Same value in both PoX deployments (IAT_POX_OUT). */
 #define POX_EXEC_OUTPUT_MAX 32u

@@ -16,6 +16,9 @@ extern "C" {
 #define TFM_ATTEST_GET_TOKEN       1001
 #define TFM_ATTEST_GET_TOKEN_SIZE  1002
 #define TFM_ATTEST_GET_POX         1003
+/* Current PoX boot epoch, as a uint32_t in outvec 0 (see
+ * TFM_POX_GET_EPOCH). */
+#define TFM_ATTEST_GET_POX_EPOCH   1004
 
 #ifdef __cplusplus
 }

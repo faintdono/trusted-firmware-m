@@ -209,6 +209,21 @@ static psa_status_t psa_attest_proof_of_execution(const psa_msg_t *msg)
     
     return status;
 }
+
+/* The current PoX boot epoch (see TFM_ATTEST_GET_POX_EPOCH). */
+#if POX_REQUEST_AUTH_ATT
+static psa_status_t psa_attest_pox_epoch(const psa_msg_t *msg)
+{
+    uint32_t epoch = attest_session_get_epoch();
+
+    if (msg->out_size[0] < sizeof(epoch) || epoch == 0u) {
+        return (epoch == 0u) ? PSA_ERROR_BAD_STATE
+                             : PSA_ERROR_INVALID_ARGUMENT;
+    }
+    psa_write(msg->handle, 0, &epoch, sizeof(epoch));
+    return PSA_SUCCESS;
+}
+#endif /* POX_REQUEST_AUTH_ATT */
 #endif /* ATTEST_POX */
 
 psa_status_t tfm_attestation_service_sfn(const psa_msg_t *msg)
@@ -230,6 +245,10 @@ psa_status_t tfm_attestation_service_sfn(const psa_msg_t *msg)
         pox_dma_unblock();
         return status;
     }
+#if POX_REQUEST_AUTH_ATT
+    case TFM_ATTEST_GET_POX_EPOCH:
+        return psa_attest_pox_epoch(msg);
+#endif
 #endif
     default:
         return PSA_ERROR_NOT_SUPPORTED;

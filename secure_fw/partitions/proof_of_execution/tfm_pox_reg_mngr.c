@@ -14,6 +14,7 @@
 #include "pox.h"
 #include "pox_session.h"
 #include "tfm_pox_request.h"
+#include "tfm_pox_defs.h"
 #include "pox_log.h"
 #include "tfm_pox_dma.h"
 
@@ -96,6 +97,23 @@ static psa_status_t psa_proof_of_execution(const psa_msg_t *msg)
     return status;
 }
 
+/* The current boot epoch, so that a Verifier can sign its first request
+ * after a reboot. The epoch is not secret; replay stays blocked because
+ * a request signed for an earlier epoch still carries that epoch. */
+#if POX_REQUEST_AUTH
+static psa_status_t pox_get_epoch(const psa_msg_t *msg)
+{
+    uint32_t epoch = pox_session_get_epoch();
+
+    if (msg->out_size[0] < sizeof(epoch) || epoch == 0u) {
+        return (epoch == 0u) ? PSA_ERROR_BAD_STATE
+                             : PSA_ERROR_INVALID_ARGUMENT;
+    }
+    psa_write(msg->handle, 0, &epoch, sizeof(epoch));
+    return PSA_SUCCESS;
+}
+#endif /* POX_REQUEST_AUTH */
+
 static psa_status_t pox_ipc_handler(psa_signal_t signal)
 {
     psa_status_t status;
@@ -118,6 +136,12 @@ static psa_status_t pox_ipc_handler(psa_signal_t signal)
         }
         psa_reply(msg.handle, status);
         break;
+
+#if POX_REQUEST_AUTH
+    case TFM_POX_GET_EPOCH:
+        psa_reply(msg.handle, pox_get_epoch(&msg));
+        break;
+#endif
 
     default:
         POX_LOG_ERR("[PoX] ERROR: unexpected message type %d\n", msg.type);

@@ -17,6 +17,7 @@
 #include <string.h>
 #include "tfm_plat_crypto_keys.h"
 #include "tfm_builtin_key_ids.h"
+#include "tfm_pox_key_id.h"
 #include "tfm_plat_otp.h"
 #include "psa_manifest/pid.h"
 #include "tfm_builtin_key_loader.h"
@@ -102,6 +103,56 @@ static enum tfm_plat_err_t tfm_plat_get_iak(const void *ctx,
 }
 #endif /* TFM_PARTITION_INITIAL_ATTESTATION */
 
+/* PoX token key: ECDSA P-256 private scalar, or an HMAC-SHA256 key with
+ * POX_SYMMETRIC_TOKEN. The placeholder is TF-M's public dummy IAK, so it
+ * is registered only with POX_ALLOW_PLACEHOLDER_KEY. Without it the key
+ * does not exist and only the PoX partition refuses to start (a loader
+ * error here would stop every builtin key). A product provisions its
+ * own key and loads it here, as tfm_plat_get_iak() does from OTP. */
+#if defined(TFM_PARTITION_PROOF_OF_EXECUTION) && defined(POX_ALLOW_PLACEHOLDER_KEY)
+#define POX_BUILTIN_KEY 1
+#endif
+
+#ifdef POX_BUILTIN_KEY
+static const uint8_t pox_placeholder_key[32] = {
+    0xA9, 0xB4, 0x54, 0xB2, 0x6D, 0x6F, 0x90, 0xA4,
+    0xEA, 0x31, 0x19, 0x35, 0x64, 0xCB, 0xA9, 0x1F,
+    0xEC, 0x6F, 0x9A, 0x00, 0x2A, 0x7D, 0xC0, 0x50,
+    0x4B, 0x92, 0xA1, 0x93, 0x71, 0x34, 0x58, 0x5F
+};
+
+static enum tfm_plat_err_t tfm_plat_get_pox_key(const void *ctx,
+                                                uint8_t *buf, size_t buf_len,
+                                                size_t *key_len,
+                                                psa_key_bits_t *key_bits,
+                                                psa_algorithm_t *algorithm,
+                                                psa_key_type_t *type)
+{
+    (void)ctx;
+
+    if (buf_len < sizeof(pox_placeholder_key)) {
+        return TFM_PLAT_ERR_SYSTEM_ERR;
+    }
+    memcpy(buf, pox_placeholder_key, sizeof(pox_placeholder_key));
+    *key_len = sizeof(pox_placeholder_key);
+    *key_bits = 256;
+#ifdef POX_SYMMETRIC_TOKEN
+    *algorithm = PSA_ALG_HMAC(PSA_ALG_SHA_256);
+    *type = PSA_KEY_TYPE_HMAC;
+#else
+    *algorithm = PSA_ALG_ECDSA(PSA_ALG_SHA_256);
+    *type = PSA_KEY_TYPE_ECC_KEY_PAIR(PSA_ECC_FAMILY_SECP_R1);
+#endif
+    return TFM_PLAT_ERR_SUCCESS;
+}
+
+/* Only the PoX partition may use its key, to sign; nobody may export it. */
+static const tfm_plat_builtin_key_per_user_policy_t g_pox_per_user_policy[] = {
+    {.user = TFM_SP_POX,
+     .usage = PSA_KEY_USAGE_SIGN_HASH | PSA_KEY_USAGE_SIGN_MESSAGE},
+};
+#endif /* POX_BUILTIN_KEY */
+
 #ifdef TFM_PARTITION_INITIAL_ATTESTATION
 /**
  * @brief Table describing per-user key policy for the IAK
@@ -115,6 +166,11 @@ static const tfm_plat_builtin_key_per_user_policy_t g_iak_per_user_policy[] = {
         .usage = PSA_KEY_USAGE_SIGN_HASH,
 #endif /* SYMMETRIC_INITIAL_ATTESTATION */
     },
+#if defined(TFM_PARTITION_PROOF_OF_EXECUTION) && defined(POX_TOKEN_KEY_IAK)
+    /* POX_TOKEN_KEY_IAK: the PoX partition signs its tokens with the IAK. */
+    {.user = TFM_SP_POX,
+     .usage = PSA_KEY_USAGE_SIGN_HASH | PSA_KEY_USAGE_SIGN_MESSAGE},
+#endif
 #ifdef TEST_S_ATTESTATION
     {.user = TFM_SP_SECURE_TEST_PARTITION, .usage = PSA_KEY_USAGE_VERIFY_HASH},
 #endif /* TEST_S_ATTESTATION */
@@ -135,6 +191,11 @@ static const tfm_plat_builtin_key_policy_t g_builtin_keys_policy[] = {
      .per_user_policy = NUMBER_OF_ELEMENTS_OF(g_iak_per_user_policy),
      .policy_ptr = g_iak_per_user_policy},
 #endif /* TFM_PARTITION_INITIAL_ATTESTATION */
+#ifdef POX_BUILTIN_KEY
+    {.key_id = TFM_BUILTIN_KEY_ID_POX,
+     .per_user_policy = NUMBER_OF_ELEMENTS_OF(g_pox_per_user_policy),
+     .policy_ptr = g_pox_per_user_policy},
+#endif /* POX_BUILTIN_KEY */
 };
 
 /**
@@ -155,6 +216,13 @@ static const tfm_plat_builtin_key_descriptor_t g_builtin_keys_desc[] = {
      .loader_key_func = tfm_plat_get_iak,
      .loader_key_ctx = NULL},
 #endif /* TFM_PARTITION_INITIAL_ATTESTATION */
+#ifdef POX_BUILTIN_KEY
+    {.key_id = TFM_BUILTIN_KEY_ID_POX,
+     .slot_number = TFM_BUILTIN_KEY_SLOT_POX,
+     .lifetime = TFM_BUILTIN_KEY_LOADER_LIFETIME,
+     .loader_key_func = tfm_plat_get_pox_key,
+     .loader_key_ctx = NULL},
+#endif /* POX_BUILTIN_KEY */
 };
 
 size_t tfm_plat_builtin_key_get_policy_table_ptr(const tfm_plat_builtin_key_policy_t *desc_ptr[])

@@ -154,6 +154,7 @@ set(ATTEST_KEY_BITS                     256         CACHE STRING    "The size of
 set(PSA_INITIAL_ATTEST_MAX_TOKEN_SIZE   0x250       CACHE STRING    "The maximum possible size of a token")
 set(POX_DMA_BLOCK                       ON          CACHE BOOL      "Block NSPE-programmable DMA for the whole of each PoX request (fails closed on platforms without support)")
 set(ATTEST_POX                          OFF         CACHE BOOL      "Compile the Proof-of-Execution path (TFM_ATTEST_GET_POX) into the Initial Attestation partition")
+set(POX_TOKEN_KEY_IAK                   OFF         CACHE BOOL      "Sign the PoX partition's tokens with the IAK instead of the PoX builtin key")
 
 # PoX follows SYMMETRIC_INITIAL_ATTESTATION; other values are dropped.
 foreach(_pox_sym POX_SYMMETRIC_TOKEN POX_SYMMETRIC_REQUEST_AUTH)

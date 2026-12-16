@@ -5,8 +5,8 @@
  *
  */
 
-/* Secure-side request decoder (QCBOR). Header-only: each PoX partition
- * compiles its own copy. */
+/* Secure-side request decoder (t_cose + QCBOR). Header-only: each PoX
+ * partition compiles its own copy. */
 
 #ifndef TFM_POX_REQUEST_DECODE_H
 #define TFM_POX_REQUEST_DECODE_H
@@ -20,7 +20,13 @@
 
 #include "qcbor/qcbor_decode.h"
 #include "qcbor/qcbor_spiffy_decode.h"
-#include "qcbor/qcbor_encode.h"
+#ifdef POX_SYMMETRIC_REQUEST_AUTH
+#include "t_cose/t_cose_mac_validate.h"
+#else
+#include "t_cose/t_cose_sign1_verify.h"
+#endif
+#include "t_cose/t_cose_key.h"
+#include "t_cose/t_cose_common.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -128,99 +134,40 @@ static inline psa_status_t pox_request_decode(const uint8_t *payload, size_t pay
     return PSA_SUCCESS;
 }
 
-#ifdef POX_SYMMETRIC_REQUEST_AUTH
-#define POX_REQ_COSE_TAG      CBOR_TAG_COSE_MAC0
-#define POX_REQ_COSE_ALG      (5)              /* HMAC 256/256 */
-#define POX_REQ_COSE_CONTEXT  "MAC0"
-#define POX_REQ_AUTH_LEN      (32u)
-#else
-#define POX_REQ_COSE_TAG      CBOR_TAG_COSE_SIGN1
-#define POX_REQ_COSE_ALG      (-7)             /* ES256 */
-#define POX_REQ_COSE_CONTEXT  "Signature1"
-#define POX_REQ_AUTH_LEN      (64u)
-#endif
-
-/* Protected header: alg must be the build's; crit is not supported. */
-static inline bool pox_req_protected_ok(UsefulBufC prot)
-{
-    QCBORDecodeContext dc;
-    QCBORItem          it[3];
-
-    pox_req_want(&it[0], 1, QCBOR_TYPE_INT64);
-    pox_req_want(&it[1], 2, QCBOR_TYPE_ANY);
-    it[2].uLabelType = QCBOR_TYPE_NONE;
-
-    QCBORDecode_Init(&dc, prot, QCBOR_DECODE_MODE_NORMAL);
-    QCBORDecode_EnterMap(&dc, NULL);
-    QCBORDecode_GetItemsInMap(&dc, it);
-    QCBORDecode_ExitMap(&dc);
-    if (QCBORDecode_Finish(&dc) != QCBOR_SUCCESS) {
-        return false;
-    }
-    return it[0].uDataType == QCBOR_TYPE_INT64 &&
-           it[0].val.int64 == POX_REQ_COSE_ALG &&
-           it[1].uDataType == QCBOR_TYPE_NONE;
-}
-
-/* Verify the COSE_Mac0 / COSE_Sign1 envelope with key and return the
- * payload. One psa_mac_verify() / psa_verify_message() over the
- * MAC_structure / Sig_structure (RFC 9052 4.4, 6.3), instead of t_cose's
- * multi-part Crypto calls. */
+/* Verify the COSE envelope with key and return the payload. */
 static inline psa_status_t pox_request_open(psa_key_id_t key,
                               const uint8_t *request, size_t request_len,
                               const uint8_t **payload, size_t *payload_len)
 {
-    QCBORDecodeContext dc;
-    QCBOREncodeContext ec;
-    QCBORItem          arr;
-    UsefulBufC         prot, body, auth, tbs;
-    uint8_t            buf[POX_REQUEST_MAX + 24u];
-    psa_status_t       status;
+    struct t_cose_key     vkey;
+    struct q_useful_buf_c msg = { request, request_len };
+    struct q_useful_buf_c body = NULL_Q_USEFUL_BUF_C;
+    enum t_cose_err_t     err;
 
     if (request == NULL || payload == NULL || payload_len == NULL) {
         return PSA_ERROR_INVALID_ARGUMENT;
     }
 
-    QCBORDecode_Init(&dc, (UsefulBufC){ request, request_len },
-                     QCBOR_DECODE_MODE_NORMAL);
-    QCBORDecode_EnterArray(&dc, &arr);
-    if (QCBORDecode_GetError(&dc) != QCBOR_SUCCESS ||
-        arr.val.uCount != 4u ||
-        QCBORDecode_GetNthTag(&dc, &arr, 0) != POX_REQ_COSE_TAG ||
-        QCBORDecode_GetNthTag(&dc, &arr, 1) != CBOR_TAG_INVALID64) {
-        return PSA_ERROR_NOT_PERMITTED;
-    }
-    QCBORDecode_GetByteString(&dc, &prot);
-    QCBORDecode_EnterMap(&dc, NULL);
-    QCBORDecode_ExitMap(&dc);
-    QCBORDecode_GetByteString(&dc, &body);
-    QCBORDecode_GetByteString(&dc, &auth);
-    QCBORDecode_ExitArray(&dc);
-    if (QCBORDecode_Finish(&dc) != QCBOR_SUCCESS ||
-        auth.len != POX_REQ_AUTH_LEN ||
-        !pox_req_protected_ok(prot)) {
-        return PSA_ERROR_NOT_PERMITTED;
-    }
-
-    QCBOREncode_Init(&ec, (UsefulBuf){ buf, sizeof(buf) });
-    QCBOREncode_OpenArray(&ec);
-    QCBOREncode_AddSZString(&ec, POX_REQ_COSE_CONTEXT);
-    QCBOREncode_AddBytes(&ec, prot);
-    QCBOREncode_AddBytes(&ec, NULLUsefulBufC);
-    QCBOREncode_AddBytes(&ec, body);
-    QCBOREncode_CloseArray(&ec);
-    if (QCBOREncode_Finish(&ec, &tbs) != QCBOR_SUCCESS) {
-        return PSA_ERROR_NOT_PERMITTED;
-    }
+    memset(&vkey, 0, sizeof(vkey));
+    vkey.key.handle = (uint64_t)key;
 
 #ifdef POX_SYMMETRIC_REQUEST_AUTH
-    status = psa_mac_verify(key, PSA_ALG_HMAC(PSA_ALG_SHA_256),
-                            tbs.ptr, tbs.len, auth.ptr, auth.len);
+    struct t_cose_mac_validate_ctx ctx;
+
+    t_cose_mac_validate_init(&ctx, T_COSE_OPT_MESSAGE_TYPE_MAC0 |
+                                   T_COSE_OPT_TAG_REQUIRED);
+    t_cose_mac_set_validate_key(&ctx, vkey);
+    err = t_cose_mac_validate(&ctx, msg, NULL_Q_USEFUL_BUF_C, &body, NULL);
 #else
-    status = psa_verify_message(key, PSA_ALG_ECDSA(PSA_ALG_SHA_256),
-                                tbs.ptr, tbs.len, auth.ptr, auth.len);
+    struct t_cose_sign1_verify_ctx ctx;
+
+    t_cose_sign1_verify_init(&ctx, T_COSE_OPT_MESSAGE_TYPE_SIGN1 |
+                                   T_COSE_OPT_TAG_REQUIRED);
+    t_cose_sign1_set_verification_key(&ctx, vkey);
+    err = t_cose_sign1_verify(&ctx, msg, &body, NULL);
 #endif
-    if (status != PSA_SUCCESS) {
+
+    if (err != T_COSE_SUCCESS || q_useful_buf_c_is_null(body)) {
         return PSA_ERROR_NOT_PERMITTED;
     }
 

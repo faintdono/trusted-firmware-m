@@ -69,6 +69,7 @@ target_compile_definitions(tfm_app_rot_partition_pox
         $<$<BOOL:${POX_DMA_BLOCK}>:POX_DMA_BLOCK=1>
         $<$<BOOL:${POX_LOG_ENABLE}>:POX_LOG_ENABLE=1>
         $<$<BOOL:${POX_SYMMETRIC_TOKEN}>:POX_SYMMETRIC_TOKEN=1>
+        $<$<BOOL:${POX_TOKEN_KEY_IAK}>:POX_TOKEN_KEY_IAK=1>
         $<$<BOOL:${POX_SYMMETRIC_REQUEST_AUTH}>:POX_SYMMETRIC_REQUEST_AUTH=1>
 )
 

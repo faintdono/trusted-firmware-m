@@ -737,7 +737,11 @@ void ppc_clear_irq(void)
 #include "tfm_pox_dma.h"
 
 /* Block the four NS PL081 DMA controllers: make them Secure-only in
- * the PPC, then stop every channel. Unblock restores in reverse. */
+ * the PPC, then stop every channel. Unblock restores in reverse.
+ * The SSE-200's second core (CPU1) is the only other bus master that
+ * can run NS code. Only Secure code can release it (SYSCTRL CPUWAIT);
+ * TF-M does not, so a released CPU1 makes the block fail closed. */
+#define POX_CPUWAIT_CPU1         (1U << 1)
 
 #define POX_PL081_COUNT          4U
 #define POX_PL081_CHANNELS       2U
@@ -793,6 +797,11 @@ int32_t pox_plat_dma_block(void)
     bool idle = false;
 
     if (pox_dma.active) {
+        return -1;
+    }
+
+    if ((((struct sysctrl_t *)CMSDK_SYSCTRL_BASE_S)->cpuwait &
+         POX_CPUWAIT_CPU1) == 0U) {
         return -1;
     }
 

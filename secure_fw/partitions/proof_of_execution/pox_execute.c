@@ -8,6 +8,7 @@
 #include "pox_execute.h"
 #include "pox_log.h"
 #include <arm_cmse.h> /* cmse_check_address_range() */
+#include "cmsis_compiler.h" /* __TZ_get_*_NS() */
 #include <stddef.h>   /* NULL */
 #include <stdint.h>
 #include <string.h>   /* memset */
@@ -32,6 +33,66 @@ bool pox_ns_faddr_ok(uintptr_t faddr)
            addr <= (uintptr_t)NS_CODE_LIMIT;
 }
 
+/* CONTROL_NS.SPSEL: F runs on PSP_NS when set, MSP_NS otherwise. */
+#define pox_CONTROL_SPSEL  (1u << 1)
+
+static bool pox_in_range(const void *p, uint32_t len,
+                        uintptr_t start, uintptr_t limit)
+{
+    uintptr_t a = (uintptr_t)p;
+
+    return a >= start && a <= limit && len <= limit - a + 1u;
+}
+
+static bool pox_overlap(uintptr_t a, uintptr_t alen, uintptr_t b, uintptr_t blen)
+{
+    return a < b + blen && b < a + alen;
+}
+
+/* The NS stack F will run on: [*lim, *sp). False unless the stack has
+ * a hardware limit (PSPLIM_NS/MSPLIM_NS), so F's frames cannot grow
+ * past it into other NS memory. */
+static bool pox_ns_stack(uintptr_t *sp, uintptr_t *lim)
+{
+    if ((__TZ_get_CONTROL_NS() & pox_CONTROL_SPSEL) != 0u) {
+        *sp  = __TZ_get_PSP_NS();
+        *lim = __TZ_get_PSPLIM_NS();
+    } else {
+        *sp  = __TZ_get_MSP_NS();
+        *lim = __TZ_get_MSPLIM_NS();
+    }
+    return *lim != 0u && *lim < *sp;
+}
+
+/* F's buffers must not change under F except by F's own writes to its
+ * output: the input lies in NS flash or NS SRAM, the output in NS SRAM,
+ * neither overlaps the other or the NS stack F runs on. NS state F
+ * reads beyond its input is not checked. */
+static bool pox_ns_layout_ok(const uint8_t *in, uint32_t in_len,
+                            const uint8_t *out, uint32_t out_len)
+{
+    uintptr_t sp, lim;
+    bool has_in = in != NULL && in_len > 0u;
+    bool has_out = out != NULL && out_len > 0u;
+
+    if (!pox_ns_stack(&sp, &lim)) {
+        return false;
+    }
+    if (has_in &&
+        ((!pox_in_range(in, in_len, NS_DATA_START, NS_DATA_LIMIT) &&
+          !pox_in_range(in, in_len, NS_CODE_START, NS_CODE_LIMIT)) ||
+         pox_overlap((uintptr_t)in, in_len, lim, sp - lim))) {
+        return false;
+    }
+    if (has_out &&
+        (!pox_in_range(out, out_len, NS_DATA_START, NS_DATA_LIMIT) ||
+         pox_overlap((uintptr_t)out, out_len, lim, sp - lim))) {
+        return false;
+    }
+    return !(has_in && has_out &&
+             pox_overlap((uintptr_t)in, in_len, (uintptr_t)out, out_len));
+}
+
 int ns_execute(uintptr_t faddr, const uint8_t *input, uint32_t input_len,
                uint8_t *output, uint32_t *output_len,
                struct ns_exec_snapshot *snap)
@@ -53,6 +114,11 @@ int ns_execute(uintptr_t faddr, const uint8_t *input, uint32_t input_len,
 
     if (output != NULL && take > 0u && !pox_ns_buffer_ok(output, take)) {
         POX_LOG_ERR("[Secure] ERROR: Output buffer is not Non-Secure.\n");
+        return POX_EXEC_ERR_BAD_OUTPUT;
+    }
+
+    if (!pox_ns_layout_ok(input, input_len, output, take)) {
+        POX_LOG_ERR("[Secure] ERROR: F buffers overlap the NS stack, or no NS stack limit.\n");
         return POX_EXEC_ERR_BAD_OUTPUT;
     }
 

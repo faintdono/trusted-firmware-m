@@ -22,13 +22,16 @@
 #include "psa_manifest/tfm_platform.h"
 #include <stdbool.h>
 #include "tfm_pox_dma.h"
+#include "cmsis_compiler.h" /* __TZ_get_*_NS() */
 
-/* Only the two PoX partitions may block or restore DMA. */
+/* Only the two PoX partitions may block or restore DMA or read the NS
+ * stack registers. */
 static bool pox_dma_request_allowed(tfm_platform_ioctl_req_t request,
                                     int32_t client_id)
 {
     if (request != TFM_PLATFORM_IOCTL_POX_DMA_BLOCK &&
-        request != TFM_PLATFORM_IOCTL_POX_DMA_UNBLOCK) {
+        request != TFM_PLATFORM_IOCTL_POX_DMA_UNBLOCK &&
+        request != TFM_PLATFORM_IOCTL_POX_NS_STACK) {
         return true;
     }
 #ifdef TFM_SP_POX
@@ -43,6 +46,26 @@ static bool pox_dma_request_allowed(tfm_platform_ioctl_req_t request,
 #endif
     (void)client_id;
     return false;
+}
+
+/* NS stack pointer and limit of the stack selected by CONTROL_NS.SPSEL. */
+static enum tfm_platform_err_t pox_ns_stack_ioctl(const psa_msg_t *msg,
+                                                  uint32_t out_len)
+{
+    uint32_t v[2];
+
+    if (out_len != 1u || msg->out_size[0] < sizeof(v)) {
+        return TFM_PLATFORM_ERR_INVALID_PARAM;
+    }
+    if ((__TZ_get_CONTROL_NS() & (1u << 1)) != 0u) {
+        v[0] = __TZ_get_PSP_NS();
+        v[1] = __TZ_get_PSPLIM_NS();
+    } else {
+        v[0] = __TZ_get_MSP_NS();
+        v[1] = __TZ_get_MSPLIM_NS();
+    }
+    psa_write(msg->handle, 0, v, sizeof(v));
+    return TFM_PLATFORM_ERR_SUCCESS;
 }
 
 #if !PLATFORM_NV_COUNTER_MODULE_DISABLED
@@ -208,6 +231,10 @@ static psa_status_t platform_sp_ioctl_psa_api(const psa_msg_t *msg)
 
     if (!pox_dma_request_allowed(request, msg->client_id)) {
         return TFM_PLATFORM_ERR_NOT_SUPPORTED;
+    }
+
+    if (request == TFM_PLATFORM_IOCTL_POX_NS_STACK) {
+        return pox_ns_stack_ioctl(msg, out_len);
     }
 
     if (in_len > 1) {

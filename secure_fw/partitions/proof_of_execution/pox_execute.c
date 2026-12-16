@@ -13,6 +13,7 @@
 #include <stdint.h>
 #include <string.h>   /* memset */
 #include "region_defs.h" /* NS_CODE_START, NS_CODE_LIMIT */
+#include "tfm_pox_dma.h"     /* pox_ns_stack_query() */
 
 bool pox_ns_buffer_ok(const void *p, uint32_t len)
 {
@@ -54,7 +55,17 @@ static bool pox_overlap(uintptr_t a, uintptr_t alen, uintptr_t b, uintptr_t blen
  * past it into other NS memory. */
 static bool pox_ns_stack(uintptr_t *sp, uintptr_t *lim)
 {
-    if ((__TZ_get_CONTROL_NS() & pox_CONTROL_SPSEL) != 0u) {
+    if ((__get_CONTROL() & 1u) != 0u) {
+        /* Unprivileged (isolation level 2+): NS stack registers read as
+         * zero here, so the platform service reads them. */
+        uint32_t s, l;
+
+        if (!pox_ns_stack_query(&s, &l)) {
+            return false;
+        }
+        *sp = s;
+        *lim = l;
+    } else if ((__TZ_get_CONTROL_NS() & pox_CONTROL_SPSEL) != 0u) {
         *sp  = __TZ_get_PSP_NS();
         *lim = __TZ_get_PSPLIM_NS();
     } else {

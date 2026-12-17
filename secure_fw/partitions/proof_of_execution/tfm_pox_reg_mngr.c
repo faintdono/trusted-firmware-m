@@ -65,7 +65,6 @@ static psa_status_t psa_proof_of_execution(const psa_msg_t *msg)
         .session_id_len = req.session_id_len,
         .caller_id      = msg->client_id,
 #if POX_REQUEST_AUTH
-        .boot_epoch     = pox_session_get_epoch(),
         .seq            = req.seq,
 #endif
     };
@@ -97,22 +96,41 @@ static psa_status_t psa_proof_of_execution(const psa_msg_t *msg)
     return status;
 }
 
-/* The current boot epoch, so that a Verifier can sign its first request
- * after a reboot. The epoch is not secret; replay stays blocked because
- * a request signed for an earlier epoch still carries that epoch. */
-#if POX_REQUEST_AUTH
-static psa_status_t pox_get_epoch(const psa_msg_t *msg)
+/* Counter query: verify, then reply with the stored counter under the
+ * token key. */
+static psa_status_t pox_get_seq(const psa_msg_t *msg)
 {
-    uint32_t epoch = pox_session_get_epoch();
+    static uint8_t qbuf[POX_REQUEST_MAX];
+    static uint8_t payload[POX_SEQ_REPLY_PAYLOAD_MAX];
+    static uint8_t reply[POX_SEQ_REPLY_MAX];
+    size_t         qlen = msg->in_size[0];
+    size_t         plen = 0;
+    size_t         rlen = 0;
+    psa_status_t   status;
 
-    if (msg->out_size[0] < sizeof(epoch) || epoch == 0u) {
-        return (epoch == 0u) ? PSA_ERROR_BAD_STATE
-                             : PSA_ERROR_INVALID_ARGUMENT;
+    if (qlen == 0 || qlen > sizeof(qbuf) || msg->out_size[0] == 0) {
+        return PSA_ERROR_INVALID_ARGUMENT;
     }
-    psa_write(msg->handle, 0, &epoch, sizeof(epoch));
+    if (psa_read(msg->handle, 0, qbuf, qlen) != qlen) {
+        return PSA_ERROR_GENERIC_ERROR;
+    }
+
+    status = pox_session_seq_query(qbuf, qlen, payload, sizeof(payload),
+                                   &plen);
+    if (status != PSA_SUCCESS) {
+        return status;
+    }
+    status = pox_sign_with_token_key(payload, plen, reply, sizeof(reply),
+                                     &rlen);
+    if (status != PSA_SUCCESS) {
+        return status;
+    }
+    if (rlen > msg->out_size[0]) {
+        return PSA_ERROR_BUFFER_TOO_SMALL;
+    }
+    psa_write(msg->handle, 0, reply, rlen);
     return PSA_SUCCESS;
 }
-#endif /* POX_REQUEST_AUTH */
 
 static psa_status_t pox_ipc_handler(psa_signal_t signal)
 {
@@ -137,11 +155,9 @@ static psa_status_t pox_ipc_handler(psa_signal_t signal)
         psa_reply(msg.handle, status);
         break;
 
-#if POX_REQUEST_AUTH
-    case TFM_POX_GET_EPOCH:
-        psa_reply(msg.handle, pox_get_epoch(&msg));
+    case TFM_POX_GET_SEQ:
+        psa_reply(msg.handle, pox_get_seq(&msg));
         break;
-#endif
 
     default:
         POX_LOG_ERR("[PoX] ERROR: unexpected message type %d\n", msg.type);

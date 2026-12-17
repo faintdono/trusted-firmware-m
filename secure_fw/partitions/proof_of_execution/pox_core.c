@@ -114,6 +114,17 @@ static psa_status_t sign_pox_token(const uint8_t *payload, size_t payload_len,
 }
 #endif /* POX_SYMMETRIC_TOKEN */
 
+psa_status_t pox_sign_with_token_key(const uint8_t *payload,
+                                     size_t payload_len,
+                                     uint8_t *out, size_t out_size,
+                                     size_t *out_len)
+{
+    if (payload == NULL || out == NULL || out_len == NULL) {
+        return PSA_ERROR_INVALID_ARGUMENT;
+    }
+    return sign_pox_token(payload, payload_len, out, out_size, out_len);
+}
+
 psa_status_t
 proof_of_execution(uintptr_t faddr,
                    const uint8_t *input,  const uint32_t input_len,

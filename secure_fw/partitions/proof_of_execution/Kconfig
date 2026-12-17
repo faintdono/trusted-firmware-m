@@ -33,24 +33,23 @@ config POX_REQUEST_AUTH
     select TFM_PARTITION_INTERNAL_TRUSTED_STORAGE
     help
       The verifier sends each request as a COSE_Sign1 (ES256) over a
-      CBOR map of nonce, faddr, input, session id, boot epoch and seq
+      CBOR map of nonce, faddr, input, session id and seq
       (tfm_pox_request.h), and the partition verifies it with the
       embedded verifier public key before any PoX processing. In a
       symmetric build (SYMMETRIC_INITIAL_ATTESTATION) the request is a
       COSE_Mac0 under a key shared with the verifier instead.
 
-      Enforcement rules:
-        - Invalid signature -> request rejected.
+      Enforcement rules (Brasser et al., DAC '16, Sec. 4.2):
+        - Invalid signature -> request rejected, before any ITS access.
         - Replay            -> request rejected: the verifier assigns
           each request a strictly increasing sequence number, and the
-          partition keeps only the per-boot high-water mark (4 bytes
-          of RAM).
+          partition accepts a request only if its seq exceeds the
+          highest one stored in ITS.
 
-      A monotonically increasing boot epoch counter is kept in ITS
-      (one small write per boot - O(boots), never O(requests)) and
-      bound into the signed request, so an authorization captured
-      before a reboot dies with that boot. The epoch is also emitted
-      as a token claim (POX_LABEL_BOOT_EPOCH).
+      The partition stores the new seq in ITS before it runs F, so the
+      counter survives a reboot and a request captured before one is
+      still rejected. This costs one ITS write per accepted request;
+      if the write fails, the request is rejected and F does not run.
 
       The partition stores no session secret (public key only). When
       enabled, requests without credentials are rejected with

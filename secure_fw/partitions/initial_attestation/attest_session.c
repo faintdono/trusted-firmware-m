@@ -9,7 +9,6 @@
  * handle and seq state: PSA volatile keys belong to one partition. */
 
 #include "attest_session.h"
-#include "cmsis_compiler.h"
 #include "attest_execute.h"
 #include "tfm_pox_request_decode.h"
 #include <string.h>
@@ -17,6 +16,12 @@
 #if POX_REQUEST_AUTH_ATT
 
 #include "psa/internal_trusted_storage.h"
+#include "tfm_crypto_defs.h"       /* TFM_BUILTIN_KEY_ID_IAK */
+#ifdef SYMMETRIC_INITIAL_ATTESTATION
+#include "t_cose/t_cose_mac_compute.h"
+#else
+#include "t_cose/t_cose_sign1_sign.h"
+#endif
 
 /* Placeholder verifier key, same as pox_session.c. Refused unless
  * POX_ALLOW_PLACEHOLDER_KEY. */
@@ -68,46 +73,35 @@ static const uint8_t attest_request_placeholder_ref[32] = {
 /* 0: init refused, every request is rejected. */
 static psa_key_id_t verifier_key_handle = 0;
 
-static uint32_t last_seq = 0;
+/* Highest accepted request counter (seq). Kept in ITS, so it survives
+ * a reboot (Brasser et al., DAC '16, Sec. 4.2): a request is accepted
+ * only if its seq exceeds the stored value, and the new value is stored
+ * before F runs. This RAM copy moves only after the store succeeds. */
+static uint64_t last_seq = 0;
 
-/* ITS UID for the boot epoch ("POXA"). */
-#define ATTEST_EPOCH_ITS_UID ((psa_storage_uid_t)0x504F5841u)
+/* ITS UID for the request counter ("POXD"). seq_init accepts only an
+ * 8-byte value. */
+#define POX_SEQ_ITS_UID ((psa_storage_uid_t)0x504F5844u)
 
-static uint32_t boot_epoch_val = 0;
-
-uint32_t attest_session_get_epoch(void)
+static psa_status_t seq_init(void)
 {
-    return boot_epoch_val;
-}
-
-static psa_status_t boot_epoch_init(void)
-{
-    uint32_t     prev = 0;
-    size_t       got  = 0;
+    uint64_t     stored = 0;
+    size_t       got    = 0;
     psa_status_t status;
 
-    status = psa_its_get(ATTEST_EPOCH_ITS_UID, 0, sizeof(prev), &prev, &got);
+    status = psa_its_get(POX_SEQ_ITS_UID, 0, sizeof(stored), &stored, &got);
     if (status == PSA_ERROR_DOES_NOT_EXIST) {
-        prev = 0;
-    } else if (status != PSA_SUCCESS || got != sizeof(prev)) {
-        POX_LOG_ERR("[Attest][PoX] ERROR: boot epoch read failed (%d)\n",
+        stored = 0;
+    } else if (status != PSA_SUCCESS || got != sizeof(stored)) {
+        POX_LOG_ERR("[Attest][PoX] ERROR: request counter read failed (%d)\n",
                    (int)status);
         return (status == PSA_SUCCESS) ? PSA_ERROR_STORAGE_FAILURE
                                        : status;
     }
 
-    boot_epoch_val = prev + 1u;
-
-    status = psa_its_set(ATTEST_EPOCH_ITS_UID, sizeof(boot_epoch_val),
-                         &boot_epoch_val, PSA_STORAGE_FLAG_NONE);
-    if (status != PSA_SUCCESS) {
-        POX_LOG_ERR("[Attest][PoX] ERROR: boot epoch write failed (%d)\n",
-                   (int)status);
-        return status;
-    }
-
-    POX_LOG_INF("[Attest][PoX] Boot epoch: %u\n",
-               (unsigned int)boot_epoch_val);
+    last_seq = stored;
+    POX_LOG_INF("[Attest][PoX] Request counter: %u\n",
+               (unsigned int)last_seq);
     return PSA_SUCCESS;
 }
 
@@ -180,9 +174,7 @@ psa_status_t attest_session_init(void)
     }
 
     verifier_key_handle = imported_id;
-    last_seq = 0;
-
-    status = boot_epoch_init();
+    status = seq_init();
     if (status != PSA_SUCCESS) {
         (void)psa_destroy_key(verifier_key_handle);
         verifier_key_handle = 0;
@@ -190,7 +182,7 @@ psa_status_t attest_session_init(void)
     }
 
     POX_LOG_INF("[Attest][PoX] Session auth ready (verifier key "
-               "handle=0x%x, monotonic seq)\n",
+               "handle=0x%x, persistent seq)\n",
                (unsigned int)verifier_key_handle);
     return PSA_SUCCESS;
 }
@@ -226,13 +218,7 @@ psa_status_t attest_session_authenticate(const uint8_t *request,
 
     /* seq 0 means absent. */
     if (req->session_id == NULL || !req->has_input ||
-        !req->has_epoch || !req->has_seq || req->seq == 0u) {
-        return PSA_ERROR_NOT_PERMITTED;
-    }
-
-    if (req->epoch != boot_epoch_val) {
-        POX_LOG_ERR("[Attest][PoX] Stale boot epoch %u (now %u): rejected\n",
-                   (unsigned int)req->epoch, (unsigned int)boot_epoch_val);
+        !req->has_seq || req->seq == 0u) {
         return PSA_ERROR_NOT_PERMITTED;
     }
 
@@ -246,27 +232,108 @@ psa_status_t attest_session_authenticate(const uint8_t *request,
         return PSA_ERROR_NOT_PERMITTED;
     }
 
-    /* Atomic check-then-update. */
-    {
-        uint32_t primask = __get_PRIMASK();
-        bool     stale;
-
-        __disable_irq();
-        stale = (req->seq <= last_seq);
-        if (!stale) {
-            last_seq = req->seq;
-        }
-        __set_PRIMASK(primask);
-
-        if (stale) {
-            POX_LOG_ERR("[Attest][PoX] Stale seq %u (<= last %u): request "
-                       "rejected\n", (unsigned int)req->seq,
-                       (unsigned int)last_seq);
-            return PSA_ERROR_NOT_PERMITTED;
-        }
+    /* One message at a time per partition, so check-then-store needs no
+     * lock. No psa_its_set with interrupts disabled: it is an SVC. */
+    if (req->seq <= last_seq) {
+        POX_LOG_ERR("[Attest][PoX] Stale seq %u (<= last %u): request "
+                   "rejected\n", (unsigned int)req->seq,
+                   (unsigned int)last_seq);
+        return PSA_ERROR_NOT_PERMITTED;
     }
+    /* Store before F runs: without a durable counter, F does not run. */
+    status = psa_its_set(POX_SEQ_ITS_UID, sizeof(req->seq), &req->seq,
+                         PSA_STORAGE_FLAG_NONE);
+    if (status != PSA_SUCCESS) {
+        POX_LOG_ERR("[Attest][PoX] ERROR: request counter write failed (%d): "
+                   "rejected\n", (int)status);
+        return PSA_ERROR_STORAGE_FAILURE;
+    }
+    last_seq = req->seq;
 
     return PSA_SUCCESS;
+}
+
+/* The reply goes out under the IAK, in the IAT's COSE form: COSE_Mac0
+ * (HMAC 256/256) with SYMMETRIC_INITIAL_ATTESTATION, else COSE_Sign1
+ * (ES256, the P-256 IAK this PoX build uses). */
+static psa_status_t sign_with_iak(const uint8_t *payload, size_t payload_len,
+                                  uint8_t *out, size_t out_size,
+                                  size_t *out_len)
+{
+    struct t_cose_key key;
+    UsefulBufC        result;
+    enum t_cose_err_t err;
+
+    memset(&key, 0, sizeof(key));
+    key.key.handle = (uint64_t)TFM_BUILTIN_KEY_ID_IAK;
+#ifdef SYMMETRIC_INITIAL_ATTESTATION
+    struct t_cose_mac_calculate_ctx ctx;
+
+    t_cose_mac_compute_init(&ctx, 0, T_COSE_ALGORITHM_HMAC256);
+    t_cose_mac_set_computing_key(&ctx, key, NULL_Q_USEFUL_BUF_C);
+    err = t_cose_mac_compute(&ctx, NULL_Q_USEFUL_BUF_C,
+                             (UsefulBufC){ payload, payload_len },
+                             (UsefulBuf){ out, out_size }, &result);
+#else
+    struct t_cose_sign1_sign_ctx ctx;
+
+    t_cose_sign1_sign_init(&ctx, 0, T_COSE_ALGORITHM_ES256);
+    t_cose_sign1_set_signing_key(&ctx, key, NULL_Q_USEFUL_BUF_C);
+    err = t_cose_sign1_sign(&ctx, (UsefulBufC){ payload, payload_len },
+                            (UsefulBuf){ out, out_size }, &result);
+#endif
+    if (err != T_COSE_SUCCESS) {
+        POX_LOG_ERR("[Attest][PoX] ERROR: counter reply signing failed "
+                   "(%d)\n", (int)err);
+        return PSA_ERROR_GENERIC_ERROR;
+    }
+    *out_len = result.len;
+    return PSA_SUCCESS;
+}
+
+psa_status_t attest_session_seq_query(const uint8_t *query,
+                                      size_t query_len,
+                                      uint8_t *reply, size_t reply_size,
+                                      size_t *reply_len)
+{
+    uint8_t        payload[POX_SEQ_REPLY_PAYLOAD_MAX];
+    size_t         payload_len = 0;
+    const uint8_t *body;
+    size_t         body_len;
+    const uint8_t *nonce;
+    size_t         nonce_len;
+    psa_status_t   status;
+
+    if (query == NULL || reply == NULL || reply_len == NULL) {
+        return PSA_ERROR_INVALID_ARGUMENT;
+    }
+    if (verifier_key_handle == 0) {
+        return PSA_ERROR_NOT_PERMITTED;
+    }
+
+    /* Verified first: the IAK signs nothing for an unauthenticated
+     * caller. */
+    if (pox_request_open(verifier_key_handle, query, query_len,
+                         &body, &body_len) != PSA_SUCCESS) {
+        POX_LOG_ERR("[Attest][PoX] Counter query signature invalid: "
+                   "rejected\n");
+        return PSA_ERROR_NOT_PERMITTED;
+    }
+    if (pox_seq_query_decode(body, body_len, &nonce, &nonce_len)
+            != PSA_SUCCESS) {
+        POX_LOG_ERR("[Attest][PoX] Malformed counter query: rejected\n");
+        return PSA_ERROR_INVALID_ARGUMENT;
+    }
+
+    status = pox_seq_reply_payload(payload, sizeof(payload), nonce,
+                                   nonce_len, last_seq, &payload_len);
+    if (status != PSA_SUCCESS) {
+        return status;
+    }
+    POX_LOG_INF("[Attest][PoX] Counter query: stored seq %u\n",
+               (unsigned int)last_seq);
+    return sign_with_iak(payload, payload_len, reply, reply_size,
+                         reply_len);
 }
 
 #else /* !POX_REQUEST_AUTH_ATT */
@@ -283,6 +350,16 @@ psa_status_t attest_session_authenticate(const uint8_t *request,
 {
     (void)bufs;
     return pox_request_decode(request, request_len, req);
+}
+
+psa_status_t attest_session_seq_query(const uint8_t *query,
+                                      size_t query_len,
+                                      uint8_t *reply, size_t reply_size,
+                                      size_t *reply_len)
+{
+    (void)query; (void)query_len; (void)reply; (void)reply_size;
+    (void)reply_len;
+    return PSA_ERROR_NOT_SUPPORTED;   /* no counter without request auth */
 }
 
 #endif /* POX_REQUEST_AUTH_ATT */

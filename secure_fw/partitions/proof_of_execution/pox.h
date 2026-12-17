@@ -26,6 +26,13 @@
 /* Import the PoX token key; call once from pox_init(). */
 psa_status_t pox_register_signing_key(void);
 
+/* Sign or MAC payload with the PoX token key, in the token's COSE form
+ * (COSE_Sign1 ES256, or COSE_Mac0 with POX_SYMMETRIC_TOKEN). */
+psa_status_t pox_sign_with_token_key(const uint8_t *payload,
+                                     size_t payload_len,
+                                     uint8_t *out, size_t out_size,
+                                     size_t *out_len);
+
 psa_key_id_t pox_get_signing_key_handle(void);
 
 

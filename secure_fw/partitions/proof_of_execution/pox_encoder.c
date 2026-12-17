@@ -59,8 +59,6 @@ psa_status_t encode_pox_claims(const IATClaims *iat,
         QCBOREncode_AddInt64ToMapN(&ec, POX_LABEL_CALLER_ID,
                                    (int64_t)sess->caller_id);
 #if POX_REQUEST_AUTH
-        QCBOREncode_AddUInt64ToMapN(&ec, POX_LABEL_BOOT_EPOCH,
-                                    (uint64_t)sess->boot_epoch);
         QCBOREncode_AddUInt64ToMapN(&ec, POX_LABEL_SEQ,
                                     (uint64_t)sess->seq);
 #endif

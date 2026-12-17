@@ -17,7 +17,6 @@
 /* Session claim labels (private-use range). -65540 is retired. */
 #define POX_LABEL_SESSION_ID    (-65537)
 #define POX_LABEL_CALLER_ID     (-65538)
-#define POX_LABEL_BOOT_EPOCH    (-65539)
 #define POX_LABEL_SEQ           (-65541)
 
 #define MAX_SW_COMPONENTS       16

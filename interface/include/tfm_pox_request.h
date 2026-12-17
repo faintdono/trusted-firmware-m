@@ -14,12 +14,24 @@
  *     -75012 (faddr)       : uint (32-bit)         required
  *     -75014 (input)       : bstr .size (0..64)    request auth: required
  *     -65537 (session id)  : bstr .size (8..32)    request auth: required
- *     -65539 (boot epoch)  : uint (32-bit)         request auth: required
- *     -65541 (seq)         : uint (32-bit, > 0)    request auth: required
+ *     -65541 (seq)         : uint (63-bit, > 0)    request auth: required
  *   }
  *
- * Unknown labels are ignored; a repeated label is rejected.
+ * Unknown labels are ignored; a repeated label is rejected. Label
+ * -65539 is retired. A request carrying -65542 is rejected.
  * in_vec[0] is the request, in_vec[1] a pox_ns_buffers_t.
+ *
+ * Counter query (request auth only): the same COSE protection over
+ *
+ *   { 10 (nonce) : bstr .size (32..64), -65542 (seq sync) : 1 }
+ *
+ * and no other request field. The device answers with its stored
+ * counter, under its token key (COSE_Sign1 or COSE_Mac0, as a token):
+ *
+ *   { 10 (nonce) : the query's nonce, -65541 (seq) : uint,
+ *     -65542 (seq sync) : 2 }
+ *
+ * A query neither runs F nor moves the counter.
  */
 
 #ifndef TFM_POX_REQUEST_H
@@ -38,8 +50,19 @@ extern "C" {
 #define POX_REQ_LABEL_FADDR       (-75012)
 #define POX_REQ_LABEL_INPUT       (-75014)
 #define POX_REQ_LABEL_SESSION_ID  (-65537)
-#define POX_REQ_LABEL_BOOT_EPOCH  (-65539)
 #define POX_REQ_LABEL_SEQ         (-65541)
+#define POX_REQ_LABEL_SEQ_SYNC    (-65542)
+
+/* Values of -65542: which way the message goes. */
+#define POX_SEQ_SYNC_QUERY        (1u)
+#define POX_SEQ_SYNC_REPLY        (2u)
+
+/* Reply payload: map head, nonce (<= 2 + 64), seq (<= 4 + 9), marker
+ * (<= 5 + 1). */
+#define POX_SEQ_REPLY_PAYLOAD_MAX (96u)
+/* Reply in its COSE envelope: payload plus headers and a tag or an
+ * ECDSA P-256 signature. */
+#define POX_SEQ_REPLY_MAX         (224u)
 
 #define POX_CHALLENGE_LEN_MIN     (32u)
 #define POX_CHALLENGE_LEN_MAX     (64u)
@@ -70,15 +93,13 @@ typedef struct {
     const uint8_t *session_id;      /* NULL if absent */
     size_t         session_id_len;
 
-    bool           has_epoch;
-    uint32_t       epoch;
     bool           has_seq;
-    uint32_t       seq;
+    uint64_t       seq;             /* <= INT64_MAX */
 } pox_request_t;
 
 /* Non-Secure encoder (interface/src/tfm_pox_request.c). */
 
-/* NULL pointer, false has_epoch or seq 0 leaves the entry out. */
+/* NULL pointer or seq 0 leaves the entry out. */
 typedef struct {
     const uint8_t *nonce;           /* required, 32..64 bytes */
     size_t         nonce_len;
@@ -90,10 +111,11 @@ typedef struct {
     const uint8_t *session_id;      /* NULL: omitted */
     size_t         session_id_len;
 
-    bool           has_epoch;       /* false: omitted */
-    uint32_t       epoch;
+    uint64_t       seq;             /* 0: omitted (the device needs > 0) */
 
-    uint32_t       seq;             /* 0: omitted (the device needs > 0) */
+    /* POX_SEQ_SYNC_QUERY: a counter query; faddr is then omitted and
+     * input, session_id and seq must be left out. 0: a request. */
+    uint8_t        seq_sync;
 } tfm_pox_request_fields_t;
 
 typedef enum {

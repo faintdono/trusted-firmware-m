@@ -46,9 +46,9 @@ static void put(struct enc *e, const void *src, size_t n)
     e->off += n;
 }
 
-static void head(struct enc *e, uint8_t mt, uint32_t v)
+static void head(struct enc *e, uint8_t mt, uint64_t v)
 {
-    uint8_t b[5];
+    uint8_t b[9];
     size_t  n;
 
     mt = (uint8_t)(mt << 5);
@@ -64,13 +64,18 @@ static void head(struct enc *e, uint8_t mt, uint32_t v)
         b[1] = (uint8_t)(v >> 8);
         b[2] = (uint8_t)v;
         n = 3;
-    } else {
+    } else if (v <= 0xFFFFFFFFu) {
         b[0] = mt | 26u;
         b[1] = (uint8_t)(v >> 24);
         b[2] = (uint8_t)(v >> 16);
         b[3] = (uint8_t)(v >> 8);
         b[4] = (uint8_t)v;
         n = 5;
+    } else {
+        b[0] = mt | 27u;
+        for (n = 1; n < 9; n++) {
+            b[n] = (uint8_t)(v >> (8u * (8u - n)));
+        }
     }
     put(e, b, n);
 }
@@ -98,16 +103,21 @@ static void bstr(struct enc *e, const uint8_t *v, size_t n)
 
 static void payload(struct enc *e, const tfm_pox_request_fields_t *f)
 {
-    uint32_t n = 2u;   /* nonce, faddr */
+    uint32_t n = 2u;   /* nonce, and faddr or the seq sync marker */
 
     n += (f->input != NULL) + (f->session_id != NULL) +
-         (f->has_epoch ? 1u : 0u) + (f->seq != 0u);
+         (f->seq != 0u);
     head(e, MT_MAP, n);
 
     label(e, POX_REQ_LABEL_NONCE);
     bstr(e, f->nonce, f->nonce_len);
-    label(e, POX_REQ_LABEL_FADDR);
-    head(e, MT_UINT, f->faddr);
+    if (f->seq_sync != 0u) {
+        label(e, POX_REQ_LABEL_SEQ_SYNC);
+        head(e, MT_UINT, f->seq_sync);
+    } else {
+        label(e, POX_REQ_LABEL_FADDR);
+        head(e, MT_UINT, f->faddr);
+    }
     if (f->input != NULL) {
         label(e, POX_REQ_LABEL_INPUT);
         bstr(e, f->input, f->input_len);
@@ -115,10 +125,6 @@ static void payload(struct enc *e, const tfm_pox_request_fields_t *f)
     if (f->session_id != NULL) {
         label(e, POX_REQ_LABEL_SESSION_ID);
         bstr(e, f->session_id, f->session_id_len);
-    }
-    if (f->has_epoch) {
-        label(e, POX_REQ_LABEL_BOOT_EPOCH);
-        head(e, MT_UINT, f->epoch);
     }
     if (f->seq != 0u) {
         label(e, POX_REQ_LABEL_SEQ);
@@ -131,7 +137,8 @@ size_t tfm_pox_request_payload(uint8_t *buf, size_t buf_size,
 {
     struct enc e = { buf, buf_size, 0, false };
 
-    if (f == NULL || f->nonce == NULL) {
+    /* The device takes seq only up to INT64_MAX. */
+    if (f == NULL || f->nonce == NULL || f->seq > (uint64_t)INT64_MAX) {
         return 0;
     }
     payload(&e, f);
@@ -148,7 +155,8 @@ size_t tfm_pox_request_encode(uint8_t *buf, size_t buf_size,
     const uint8_t *prot;
     size_t prot_len;
 
-    if (f == NULL || f->nonce == NULL) {
+    /* The device takes seq only up to INT64_MAX. */
+    if (f == NULL || f->nonce == NULL || f->seq > (uint64_t)INT64_MAX) {
         return 0;
     }
 

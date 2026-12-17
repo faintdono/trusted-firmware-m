@@ -905,9 +905,6 @@ attest_pox_create_token(uintptr_t faddr,
                                         (int64_t)sess->caller_id);
 #if POX_REQUEST_AUTH_ATT
         attest_token_encode_add_integer(&attest_token_ctx,
-                                        POX_LABEL_BOOT_EPOCH,
-                                        (int64_t)sess->boot_epoch);
-        attest_token_encode_add_integer(&attest_token_ctx,
                                         POX_LABEL_SEQ,
                                         (int64_t)sess->seq);
 #endif

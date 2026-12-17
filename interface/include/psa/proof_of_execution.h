@@ -40,9 +40,11 @@ extern "C" {
  * \retval #PSA_SUCCESS                  Token generated successfully.
  * \retval #PSA_ERROR_INVALID_ARGUMENT   Malformed request or buffers.
  * \retval #PSA_ERROR_NOT_PERMITTED      Request authentication failed:
- *                                       invalid signature, stale epoch,
- *                                       substituted input, or reused
- *                                       sequence number.
+ *                                       invalid signature, substituted
+ *                                       input, or a sequence number not
+ *                                       above the stored one.
+ * \retval #PSA_ERROR_STORAGE_FAILURE    The new sequence number could not
+ *                                       be stored; \p F did not run.
  * \retval #PSA_ERROR_BUFFER_TOO_SMALL   \p token_buf_size is too small.
  */
 psa_status_t
